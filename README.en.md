@@ -4,17 +4,17 @@
 
 Mihomo&Tailscale-Core ships complete clients for Windows and Android with a shared Mihomo/Tailscale core. Install the client, import your configuration, and grant system permissions as needed.
 
-[v1.0.3-rc.1 · Pre-release. Device upgrades and node identity retention remain unverified](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/tag/v1.0.3-rc.1)
+Windows Settings now links to the custom project and its updates. Install v1.0.3 manually once to enable these checks. Back up first. Device upgrades and node identity retention were not tested for this release.
 
 ## Stable downloads
 
 | Download | Version |
 | --- | --- |
-| [Android ARM64 APK](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.2/ClashMeta-T-2.11.38-arm64-v8a.apk) | 2.11.38 |
-| [Windows x64 installer](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.2/ClashVerge-T-2.5.10-r20-x64-setup.exe) | 2.5.10.20 |
-| [Standalone Windows x64 core](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.2/JZH-MT-Core-v1.19.34-JZH-MT.3-windows-amd64.exe) | v1.19.34-JZH-MT.3 |
+| [Android ARM64 APK](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.3/ClashMeta-T-2.11.39-arm64-v8a.apk) | 2.11.39 |
+| [Windows x64 installer](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.3/ClashVerge-T-2.6.0-x64-setup.exe) | 2.6.0 |
+| [Standalone Windows x64 core](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.3/JZH-MT-Core-v1.19.35-JZH-MT.1217-rc2-windows-amd64.exe) | v1.19.35-JZH-MT.1217-rc2 |
 
-[Release information](docs/releases/v1.0.2/README.md)
+[Release information](docs/releases/v1.0.3/README.md)
 
 Windows uses Clash Verge Rev. The Android app builds on ClashMetaForAndroid and incorporates the ClashMeta-T Android adaptations. This project is an independent third-party distribution.
 

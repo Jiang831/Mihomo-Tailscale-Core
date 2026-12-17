@@ -1,5 +1,11 @@
 # 更新记录
 
+## v1.0.3
+
+- ClashVerge-T 2.6.0 增加编译版仓库、更新检测和下载入口，保留原项目链接。
+- ClashMeta-T 2.11.39 与 Mihomo 1.19.35 更新。未复验真机升级和节点身份连续性。
+- [版本资料](docs/releases/v1.0.3/README.md) · [上一正式版](docs/releases/v1.0.2/README.md)
+
 ## v1.0.0
 
 - Windows x64 2.5.10.12 及 Windows x64 独立核心 v1.19.34-JZH-MT.1。

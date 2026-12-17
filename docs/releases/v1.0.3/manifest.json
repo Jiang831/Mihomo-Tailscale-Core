@@ -1,0 +1,42 @@
+{
+  "version": "v1.0.3",
+  "assets": {
+    "ClashMeta-T-2.11.39-arm64-v8a.apk": "2673f7c30c7c35034be7c9cd3a3b6c69a9645db135122ab82bf2ac65ff5b40b4",
+    "ClashVerge-T-2.6.0-x64-setup.exe": "466d5b76d54228b7dff398213f915a294bda7609e2de50cf48395ad3e3a6bc7b",
+    "JZH-MT-Core-v1.19.35-JZH-MT.1217-rc2-windows-amd64.exe": "3d8f0ee3eb5a968b9bbbb502a430ab2c247695fc14d0c0ba140dc4433dc575a1"
+  },
+  "sources": {
+    "windows": {
+      "repo": "clash-verge-rev/clash-verge-rev",
+      "base": "a5f58a7f5a95eb59cba5e6b7bbe3bb858185c8fd",
+      "local_commit": "ff931db03910824d91f917eb05f49cca06eb7d01",
+      "patch_sha256": "b443b20961d9232a54d2c720b5e717b978344dc245aa8995addfcc6d677c5ee0"
+    },
+    "android": {
+      "repo": "MetaCubeX/ClashMetaForAndroid",
+      "base": "da9ca8684a3e6e41598515491106ab4257adef4e",
+      "local_commit": "3a8b7800a23fac98885d1aed2a1b6b1525213e14",
+      "patch_sha256": "cc88fc575dc4a164874540509d588b8979ea3d037c12c2dca6dcc8c91ee74009"
+    },
+    "android-core": {
+      "repo": "MetaCubeX/mihomo",
+      "base": "af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0",
+      "local_commit": "878168db8af1900d7a91f21cb9df8ef3e14d2af5",
+      "patch_sha256": "b0c769bd6661a6475fe4a5998bf2256265b6b6c08becb01fdff4ff874c7862f8"
+    },
+    "windows-core": {
+      "repo": "MetaCubeX/mihomo",
+      "base": "af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0",
+      "local_commit": "8b19ed53eb853ad80d84bfc7a750264697e95122",
+      "patch_sha256": "a2806e73611b41692f16f8636af23c4fd518416783539d052a7d16a7b2f7aaa4"
+    }
+  },
+  "device_upgrade": "NOT_RUN",
+  "tailnet_continuity": "NOT_RUN",
+  "windows_build_tag": "v1.0.3",
+  "android_certificate_sha256": "267dab742235861da602979ddcea2b87be109839f7b31339f3d9d64ddc73a370",
+  "android_version_code": 211039,
+  "windows_installation": "NOT_RUN",
+  "previous_stable": "v1.0.2",
+  "core_version": "v1.19.35-JZH-MT.1217-rc2"
+}
