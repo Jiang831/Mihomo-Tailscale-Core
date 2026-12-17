@@ -1,0 +1,3 @@
+60f9473f78cc2112f70616720237cabbc1ba5ebd4bf1e07a39d4861977d7cd46  ClashMeta-T-2.11.40-arm64-v8a.apk
+b384d181d8685f015fc1c56534e7125807e8ff4cf27aefee7d042e2e17f38acd  ClashVerge-T-1.0.5-Repair-x64-setup.exe
+3d8f0ee3eb5a968b9bbbb502a430ab2c247695fc14d0c0ba140dc4433dc575a1  JZH-MT-Core-v1.19.35-JZH-MT.1217-rc2-windows-amd64.exe
