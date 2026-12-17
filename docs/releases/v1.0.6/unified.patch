@@ -1,0 +1,756 @@
+diff --git a/.gitignore b/.gitignore
+index f783f45..3611db0 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -17,3 +17,4 @@ target
+ .vfox
+ .claude
+ .zed
++/src-tauri/packages/windows/unified.generated.nsi
+diff --git a/scripts/unified/Fixtures.cs b/scripts/unified/Fixtures.cs
+new file mode 100644
+index 0000000..49a6d34
+--- /dev/null
++++ b/scripts/unified/Fixtures.cs
+@@ -0,0 +1,83 @@
++using System;
++using System.IO;
++using System.Linq;
++using System.IO.Compression;
++partial class Upgrade {
++ static void Copy(string from,string to){Directory.CreateDirectory(Path.GetDirectoryName(to));File.Copy(from,to,true);}
++ [STAThread] static int Main(string[] args){
++  try{Run(args);return 0;}catch(Exception e){Console.Error.WriteLine(e);return 1;}
++ }
++ static void Run(string[] a){
++  string temp=a[0],w=Path.GetFullPath("..");
++  Check(!Directory.Exists(temp),"new fixture required");
++  foreach(string scenario in new[]{"fresh","102","103","104","mixed","105","fault","foreign","unknown","corrupt"}){
++   string dir=temp+"\\"+scenario;
++   string pf=dir+@"\pf",menu=dir+@"\menu",desk=dir+@"\desk";
++   Directory.CreateDirectory(menu+@"\ClashVerge-T");Directory.CreateDirectory(desk);
++   Paths(pf,menu,desk);approved=dir+@"\approved";
++   string state=dir+@"\state";File.WriteAllText(state,"identity fixture");string identity=Hash(state);
++   Layout();fault=scenario=="fault";
++   if(!Directory.Exists(temp+@"\stage")){
++    for(int j=0;j<names.Length-1;j++)Copy(a[j+1],temp+@"\stage\"+names[j]);
++    File.WriteAllText(temp+@"\stage\uninstall.exe","fixture");
++   }
++   stage=temp+@"\stage";
++   bool legacy=scenario=="mixed"||scenario=="102"||fault;
++   if(scenario!="fresh"){
++    string src=w+@"\extract-stable-"+(scenario=="103"?"103":"104");
++    foreach(string name in names)Copy(src+"\\"+name,root+"\\"+name);
++    if(scenario=="105"){
++     using(var zip=new GZipStream(File.OpenRead(Environment.GetEnvironmentVariable("PREVIOUS_GZIP")),CompressionMode.Decompress))
++     using(var to=File.Create(app))zip.CopyTo(to);
++     Check(Hash(app)=="A213E73BD7596FC827A4B1257A57A28DF0FDCC334D88ACE395AB80BCD4A939E7","105");
++    }
++    if(scenario=="102"){
++     Copy(w+@"\clashverge-t-update\dist\desktop-artifact\clash-verge.exe",app);
++     Copy(w+@"\clashverge-t-update\dist\cores\JZH-MT-Core-v1.19.34-JZH-MT.3-windows-amd64.exe",core);
++     string oldGui=w+@"\clashverge-t-update\bundle-work-mtgfrplh\verify-bundled-gui";
++     foreach(var f in Directory.GetFiles(oldGui,"*",SearchOption.AllDirectories)){
++      string rel=f.Substring(oldGui.Length+1);
++      if(names.Contains(rel)&&rel!="verge-mihomo.exe"&&rel!="clash-verge.exe")Copy(f,root+"\\"+rel);
++     }
++     Check(Hash(root+@"\verge-mihomo-alpha.exe")==Alpha2,"102 alpha");
++     Copy(root+@"\verge-mihomo-alpha.exe",approved+@"\verge-mihomo-alpha.exe");
++     Check(Hash(core)==Core2&&Hash(app)==V2,"102");
++    }
++    Copy(core,approved+@"\verge-mihomo.exe");
++    Make(files[2],app,"");
++    if(legacy){
++     foreach(var p in new[]{launcher,restore})Copy(w+@"\..\.jzh-tmp\upgrade-check-1217\JZH-MT for Clash Verge\"+Path.GetFileName(p),p);
++     Make(files[1],launcher,"");Make(files[3],launcher,"--from-folder");Make(files[4],launcher,"--maintenance");Make(files[5],restore,"");
++     Make(files[6],launcher,"");Make(files[7],app,"");
++    }
++    if(scenario=="foreign")Make(files[1],core,"");
++    if(scenario=="unknown")File.AppendAllText(app,"other");
++    if(scenario=="corrupt")File.AppendAllText(Source(0),"other");
++   }
++   var start=Snapshot();
++   string error=null;
++   try{Apply(false);}catch(Exception e){error=e.Message;}
++   if(fault)Check(error=="injected",error);
++   else if(scenario=="foreign"||scenario=="unknown"||scenario=="corrupt")Check(error!=null&&!File.Exists(b+@"\before"),"missed refusal");
++   else{
++    Check(error==null,error);Apply(false);
++    Check(Hash(app)==New&&Hash(core)==Core&&Hash(approved+@"\verge-mihomo.exe")==Core,"payload");
++    Check(registration[6]=="v"+Version&&hidden==(legacy?1:0),"registration");
++    Check(Eq((string)Link(files[1]).TargetPath,app)&&!files.Skip(2).Take(4).Any(File.Exists),"menu");
++    Check(File.Exists(files[6])==legacy&&!File.Exists(files[7]),"desktop");
++    if(scenario=="103")File.Delete(b+@"\done");
++    Undo(true);
++   }
++   if(scenario=="mixed"){
++    Personal(false,dir);Check(!File.Exists(files[1])&&!File.Exists(files[2])&&!File.Exists(files[3])&&Eq((string)Link(files[6]).TargetPath,app),"personal");
++    Personal(true,dir);Console.WriteLine("PASS personal links rollback");
++   }
++   Same(start);Check(identity==Hash(state),"fixture state");
++   Console.WriteLine("PASS "+scenario+" "+error);
++   // Remove only files created inside this test's newly allocated working directory.
++   foreach(string file in Directory.GetFiles(dir,"*",SearchOption.AllDirectories)){
++    Check(Path.GetFullPath(file).StartsWith(dir+"\\",StringComparison.OrdinalIgnoreCase),"fixture boundary");File.Delete(file);
++   }
++  }
++ }
++}
+diff --git a/scripts/unified/README.md b/scripts/unified/README.md
+new file mode 100644
+index 0000000..77e75ab
+--- /dev/null
++++ b/scripts/unified/README.md
+@@ -0,0 +1,9 @@
++# Windows unified NSIS packaging
++
++Use Build-Windows-Installer.cmd at the handoff root. Its default builds the locked Windows client, then runs the packaging gate. The --package-only option uses an existing release client and checks its embedded web assets against the current project tag. The handoff entry checks the offline upstream gate first. An unknown upstream result does not establish native compatibility.
++
++One regular NSIS package carries the client, primary and alternate cores, resources, helper and uninstaller. install.nsh replaces the old reinstall and installer pages during generation. Never distribute the bare result of tauri bundle without the generated template. The product name shown to users is ClashVerge-T. Keep the original machine uninstall key, Program Files location, data identifier, service and task ownership rules. The machine version uses 2.6.0 plus a fourth component major*10000 + minor*100 + patch. The project version and core SHA-256 are registered separately.
++
++For the next iteration update the stable client tag before building. Retain prior client and core SHA-256 pairs and their machine versions in accepted.json. Add verified outputs after each build so they can be recognized by newer packages. Never admit an unknown installation based only on path or version. Changing the service executables needs a separate migration and validation.
++
++The package must pass frontend tests, embedded-asset validation, migration tests, NSIS integrity and extracted payload checks. Fixtures use old release files, real .lnk files and isolated simulated registry/service state. The real-machine gate still covers a clean install, registered service paths, rollback, user/elevated startup, reboot, unchanged configuration, and the same Tailscale node. A successful package build does not establish any device result.
+diff --git a/scripts/unified/Upgrade.cs b/scripts/unified/Upgrade.cs
+new file mode 100644
+index 0000000..23dc53d
+--- /dev/null
++++ b/scripts/unified/Upgrade.cs
+@@ -0,0 +1,306 @@
++using System;
++using System.Diagnostics;
++using System.IO;
++using System.Collections.Generic;
++using System.Linq;
++using System.Reflection;
++using System.Security.Cryptography;
++using System.Security.Principal;
++using System.Windows.Forms;
++using Microsoft.Win32;
++[assembly: AssemblyFileVersion("__VERSION__.0")]
++[assembly: AssemblyInformationalVersion("__VERSION__")]
++[assembly: AssemblyProduct("ClashVerge-T")]
++partial class Upgrade {
++ const string New="__HASH__", Old="6B74C6996DFC4D559B0CCC67E95EC679E7D7E4215BDBB06AC83ED6D10C07DA96", Third="7817CB38C8219C89EE9B6A536F387B7B7C967552A9517EC92F2A1110411ABB72";
++ const string Core="__CORE__", Title="ClashVerge-T  v__VERSION__";
++ const string Reg=@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\";
++ static string app,core,launcher,restore,b;
++ static string[] files;
++ static void Paths(string pf,string menu,string desk){
++  app=pf+@"\Clash Verge\clash-verge.exe"; core=Path.GetDirectoryName(app)+@"\verge-mihomo.exe";
++  launcher=pf+@"\JZH-MT for Clash Verge\JZH-Launcher.exe";restore=Path.GetDirectoryName(launcher)+@"\Restore-Upstream.exe";
++  root=Path.GetDirectoryName(app);b=pf+@"\ClashVerge-T Rollback\__VERSION__";stage=pf+@"\ClashVerge-T Stage";
++  files=new[]{app,menu+@"\ClashVerge-T.lnk",menu+@"\Clash Verge.lnk",menu+@"\ClashVerge-T\ClashVerge-T.lnk",menu+@"\ClashVerge-T\ClashVerge-T 维护.lnk",menu+@"\ClashVerge-T\卸载 ClashVerge-T.lnk",desk+@"\ClashVerge-T.lnk",desk+@"\Clash Verge.lnk"};
++ }
++ static void Check(bool ok,string msg){if(!ok)throw new Exception(msg);}
++ static void Safe(string p){
++  for(;p!=null;p=Path.GetDirectoryName(p)){
++   try{Check((File.GetAttributes(p)&FileAttributes.ReparsePoint)==0,"目录或文件重定向，停止操作 "+p);}
++   catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
++  }
++ }
++ static string Hash(string p){if(!File.Exists(p))return "-";using(var s=File.OpenRead(p))return Digest(s);}
++ static string Digest(Stream s){using(var h=new SHA256Cng())return BitConverter.ToString(h.ComputeHash(s)).Replace("-","");}
++ static bool Eq(string a,string b1){return String.Equals(a,b1,StringComparison.OrdinalIgnoreCase);}
++ static dynamic Link(string p){dynamic w=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));return w.CreateShortcut(p);}
++ static void Make(string p,string target,string args){
++  dynamic l=Link(p);l.TargetPath=target;l.WorkingDirectory=Path.GetDirectoryName(target);l.Arguments=args;l.IconLocation=target+",0";l.Save();
++ }
++ static void Validate(int i,bool legacy){
++  string p=files[i];if(!File.Exists(p))return;
++  dynamic l=Link(p);string t=l.TargetPath,a=l.Arguments;
++  bool ok=i==5?legacy&&Eq(t,restore)&&a=="":i==4?legacy&&Eq(t,launcher)&&a=="--maintenance":
++    (Eq(t,app)&&a=="")||(legacy&&Eq(t,launcher)&&(a==""||(i==3&&a=="--from-folder")));
++  Check(ok,"发现其他快捷方式，已停止 "+p);
++ }
++
++ const string Version="__VERSION__", Primary=Reg+"Clash Verge",Outer=Reg+"JZH-MT for Clash Verge";
++ const string V2="5DF8B36A7D9FF7DAD209C6FEDB5C0B3550DCF1D07C7B83C69AEEBA2B80C936EA",Core2="9F7995C36D9728C0076817334FB07271D78C999E9D27D5A54D0CD546942B706F";
++ const string Alpha2="E4DA40E40D052E83F45DBBDC72EC1614535950DB363B60B2EDB8FB9ED9DF03EC";
++ static string root,stage,approved;
++ static string[] names={__NAMES__};
++ static string[] hashes={__HASHES__};
++ static string[] keys={"DisplayName","DisplayVersion","InstallLocation","DisplayIcon","UninstallString","MainBinaryName","ProjectVersion","CoreSHA256"};
++ static string[] Values(){return new[]{"ClashVerge-T","2.6.0.__BUILD__","\""+root+"\"","\""+app+"\"","\""+root+"\\uninstall.exe\"","clash-verge.exe","v"+Version,Core};}
++ static string Backup(int i){return b+"\\"+i+".bak";}
++ static string[] Snapshot(){return Array.ConvertAll(files,Hash);}
++ static void Same(string[] h){Check(h.SequenceEqual(Snapshot()),"安装文件发生变化，已停止");}
++ static string[] Before(){return File.ReadAllLines(b+@"\before");}
++ static string Source(int i){return stage+"\\"+names[i];}
++ static bool Legacy(){
++  bool known=Hash(launcher)=="F15DB53677B972093918C1BA044A297576890EF43339B8036D05CA7C49FB1E5C";
++  string rh=Hash(restore);
++  if(!File.Exists(launcher)&&!File.Exists(restore))return false;
++  Check(known&&(rh=="794FEC7AD138268E2EA0C0960AC17E0EF9AA13B8DE74F338D2B5825503869752"||rh=="011CDD834B4C8F7F325D3F6EF13C78D7BFE05EDF6E7503FE835996FDC1BC2793"),"旧管理组件身份不明");return true;
++ }
++#if TEST
++ static string[] registration;
++ static int hidden;
++ static bool fault;
++ static void RegistryState(bool undo,bool fresh,bool legacy){
++  if(!undo) {registration=Values();if(legacy)hidden=1;}else{registration=null;hidden=0;}
++ }
++ static void Inspect(bool fresh,bool legacy){}
++#else
++ static void Inspect(bool fresh,bool legacy){
++  using(var k=Registry.LocalMachine.OpenSubKey(Primary)){
++   Check((k==null)==fresh,"安装登记与文件不一致，请保留现有安装");
++   if(k!=null){
++    string path=((string)k.GetValue("InstallLocation","")).Trim('"').TrimEnd('\\');
++    Check(Eq(path,root),"非默认安装位置，拒绝并行安装");
++    var tag=(string)k.GetValue("DisplayVersion","");
++    Check(tag=="2.6.0"||tag=="2.5.10"||tag==Values()[1]||__OLDER__,"未知或更新的版本，已停止");
++   }
++  }
++  using(var k=Registry.LocalMachine.OpenSubKey(Outer)){
++   Check((k!=null)==legacy,"旧组件登记不完整");
++   if(k!=null){
++    string version=(string)k.GetValue("DisplayVersion");
++    Check(version=="2.5.10.19"||version=="2.5.10.20","旧组件版本不匹配");
++   }
++  }
++  using(var k=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\clash_verge_service")){
++   if(k!=null){
++    string exe=((string)k.GetValue("ImagePath","")).Trim('"');
++    Check(!fresh&&(Eq(exe,root+@"\resources\clash-verge-service.exe")||Eq(exe,Path.GetDirectoryName(approved)+@"\clash-verge-service.exe")),"已有服务指向其他位置");Safe(exe);Check(Hash(exe)=="03C8C5360A58AB35C2788379B56B0F54ABB60333B272CC331970F3E5A170A001","服务哈希不匹配");
++   }
++  }
++  foreach(var name in new[]{"clash-verge","verge-mihomo","verge-mihomo-alpha","JZH-Launcher"})
++   Check(Process.GetProcessesByName(name).Length==0,"请从托盘退出客户端并等待内核退出后重试");
++ }
++ static void RegistryState(bool undo,bool fresh,bool legacy){
++  string meta=b+@"\registration";
++  if(!undo){
++   using(var k=Registry.LocalMachine.CreateSubKey(Primary)){
++    var previous=keys.Select(n=>(string)k.GetValue(n,null,RegistryValueOptions.DoNotExpandEnvironmentNames)).ToArray();
++    Check(previous.All(v=>v==null||v.IndexOfAny(new[]{'\n','\r'})<0),"登记格式不符");
++    File.WriteAllLines(meta,previous.Select(v=>v==null?"-":"+"+v));
++    var values=Values();
++    for(int i=0;i<keys.Length;i++)k.SetValue(keys[i],values[i]);
++   }
++   if(legacy)using(var k=Registry.LocalMachine.OpenSubKey(Outer,true)){
++    int v=(int)k.GetValue("SystemComponent",-1);
++    File.WriteAllText(meta+".old",v.ToString());k.SetValue("SystemComponent",1);
++   }
++  }else{
++   if(File.Exists(meta))using(var k=Registry.LocalMachine.CreateSubKey(Primary)){
++    string[] values=File.ReadAllLines(meta);
++    for(int i=0;i<keys.Length;i++)if(values[i]=="-")k.DeleteValue(keys[i],false);else k.SetValue(keys[i],values[i].Substring(1));
++   }
++   if(fresh)using(var k=Registry.LocalMachine.OpenSubKey(Primary)){
++    if(k!=null&&k.ValueCount==0&&k.SubKeyCount==0)Registry.LocalMachine.DeleteSubKey(Primary);
++   }
++   if(File.Exists(meta+".old"))using(var k=Registry.LocalMachine.OpenSubKey(Outer,true)){
++    int old=Int32.Parse(File.ReadAllText(meta+".old"));if(old<0)k.DeleteValue("SystemComponent",false);else k.SetValue("SystemComponent",old);
++   }
++  }
++ }
++#endif
++ static void Publish(string path,string digest){
++  string dest=approved+"\\"+Path.GetFileName(path);
++  if(Hash(dest)==digest)return;
++#if TEST
++  Directory.CreateDirectory(approved);File.Copy(path,dest,true);
++#else
++  string tool=root+@"\resources\clash-verge-service-install.exe";
++  Check(Hash(tool)=="65E2A45E6A82AB29E9E151D256586F650011C6F087EA54B49FFA7352E8BA3612","服务工具校验失败");
++  using(var p=Process.Start(new ProcessStartInfo(tool,"--install-core \""+path+"\" --sha256 "+digest.ToLowerInvariant()){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=root})){
++   p.WaitForExit();Check(p.ExitCode==0,"服务内核登记失败");
++  }
++#endif
++  Check(Hash(dest)==digest,"服务内核校验失败");
++ }
++ static void Replace(string source,string target){
++  Directory.CreateDirectory(Path.GetDirectoryName(target));
++  string temp=target+"."+Guid.NewGuid().ToString("N")+".tmp";
++  File.Copy(source,temp);
++  try{if(File.Exists(target))File.Replace(temp,target,null);else File.Move(temp,target);}
++  finally{if(File.Exists(temp))File.Delete(temp);}
++ }
++ static void Layout(){
++  files=files.Concat(names.Skip(1).Select(n=>root+"\\"+n)).Concat(new[]{approved+@"\verge-mihomo.exe",approved+@"\verge-mihomo-alpha.exe"}).ToArray();
++  foreach(string path in files.Concat(new[]{b,launcher,restore,stage}))Safe(path);
++ }
++ static int Index(int j){return j==0?0:j+7;}
++ static void Undo(bool manual){
++  var h=Before();Check(h.Length==files.Length,"备份清单异常");
++  if(manual&&File.Exists(b+@"\done"))Same(File.ReadAllLines(b+@"\done"));
++  for(int i=0;i<h.Length;i++){
++   Safe(Backup(i));Check(Hash(Backup(i))==h[i],"备份损坏");
++   if(manual&&!File.Exists(b+@"\done")&&Hash(files[i])!=h[i]){
++    string current=Hash(files[i]);
++    Check(current=="-"||current==Core||hashes.Contains(current)||current==Hash(b+@"\direct.lnk")||current==File.ReadAllText(b+@"\uninstaller"),"中断后文件发生变化");
++   }
++  }
++  for(int i=0;i<h.Length-2;i++){
++   if(Hash(files[i])==h[i])continue;
++   if(h[i]=="-")File.Delete(files[i]);else Replace(Backup(i),files[i]);
++  }
++  for(int i=h.Length-2;i<h.Length;i++)if(Hash(files[i])!=h[i]){
++   if(h[i]=="-"){Check(Hash(files[i])==Core,"服务内核已变化");File.Delete(files[i]);}
++   else Publish(root+"\\"+Path.GetFileName(files[i]),h[i]);
++  }
++  RegistryState(true,h[0]=="-",false);Same(h);
++  Directory.Move(b,b+"-restored-"+Guid.NewGuid().ToString("N"));
++ }
++
++ static bool Known(string hash,string digest){return ((hash==Third||hash==Old||hash=="A213E73BD7596FC827A4B1257A57A28DF0FDCC334D88ACE395AB80BCD4A939E7"||hash=="A30691B0E022A8DB4DFD7C4FE3CAE8F67D9A4268E7583773474E8E1C4F8501A9")&&digest=="3D8F0EE3EB5A968B9BBBB502A430AB2C247695FC14D0C0BA140DC4433DC575A1")||__PREVIOUS__;}
++ static void VerifyStage(){
++  for(int j=0;j<names.Length;j++){
++   Safe(Source(j));Check(File.Exists(Source(j))&&(hashes[j]=="generated"||Hash(Source(j))==hashes[j]),"安装资源校验失败 "+names[j]);
++  }
++ }
++ static void Apply(bool desktop){
++  bool fresh=!File.Exists(app),legacy=Legacy();
++  Inspect(fresh,legacy);VerifyStage();
++  if(File.Exists(b+@"\done")){
++   Check(Hash(app)==New&&Hash(core)==Core,"已有不同构建或升级文件发生变化");
++   var last=File.ReadAllLines(b+@"\done");
++   for(int i=0;i<files.Length-2;i++)if(i==0||i>7)Check(Hash(files[i])==last[i],"已安装文件被修改");
++   for(int i=1;i<8;i++)Validate(i,legacy);
++   if(!File.Exists(files[1]))Make(files[1],app,"");
++   Validate(1,false);
++   return;
++  }
++  if(Directory.Exists(b))Check(!File.Exists(b+@"\before"),"上次安装未完成，请还原后重试");
++  var h=Snapshot();bool early=h[0]==V2;
++  if(fresh){
++   Check(!legacy&&h.All(x=>x=="-")&&(!Directory.Exists(root)||!Directory.EnumerateFileSystemEntries(root).Any()),"发现其他安装残留，未覆盖");
++  }else{
++   Check(early?legacy&&Hash(core)==Core2:Known(h[0],Hash(core)),"未识别的客户端或内核，停止覆盖");
++   string alpha=Hash(root+@"\verge-mihomo-alpha.exe");
++   Check(alpha==Hash(core)||(early&&(alpha==Alpha2||alpha==Core2||alpha=="-")),"其他版本的备用内核，已停止");
++   for(int i=h.Length-2;i<h.Length;i++)Check(h[i]=="-"||h[i]==Hash(root+"\\"+Path.GetFileName(files[i])),"服务使用不同的内核，请保留现场");
++   for(int j=1;j<names.Length;j++)if(names[j].StartsWith(@"resources\clash-verge-service"))Check(h[Index(j)]==hashes[j],"服务程序版本不匹配，已保留");
++   for(int i=1;i<8;i++)Validate(i,legacy);
++   desktop=h[6]!="-"||h[7]!="-";
++  }
++  if(Directory.Exists(b))Directory.Move(b,b+"-unused-"+Guid.NewGuid().ToString("N"));
++  Directory.CreateDirectory(b);
++  for(int i=0;i<h.Length;i++)if(h[i]!="-"){
++   File.Copy(files[i],Backup(i));Check(Hash(Backup(i))==h[i],"备份校验失败");
++  }
++  File.WriteAllText(b+@"\uninstaller",Hash(stage+@"\uninstall.exe"));
++  Same(h);File.WriteAllLines(b+@"\pending",h);File.Move(b+@"\pending",b+@"\before");
++  try{
++   for(int j=0;j<names.Length;j++){
++    int i=Index(j);string expected=hashes[j]=="generated"?Hash(Source(j)):hashes[j];
++    if(h[i]==expected)continue;
++    Replace(Source(j),files[i]);Check(Hash(files[i])==expected,"写入校验失败 "+names[j]);
++   }
++   Publish(core,Core);Publish(root+@"\verge-mihomo-alpha.exe",Core);
++   string link=b+@"\direct.lnk";Make(link,app,"");Replace(link,files[1]);Validate(1,false);
++   if(desktop){Replace(link,files[6]);Validate(6,false);}
++   for(int i=2;i<8;i++)if(i!=6&&h[i]!="-"){
++    Check(Hash(files[i])==h[i],"快捷方式在安装中发生变化");File.Delete(files[i]);
++   }
++   RegistryState(false,fresh,legacy);
++#if TEST
++   if(fault)throw new Exception("injected");
++#endif
++   File.WriteAllLines(b+@"\after",Snapshot());File.Move(b+@"\after",b+@"\done");
++  }catch{Undo(false);throw;}
++ }
++ static void Personal(bool undo,string location=null){
++  // Only called by the unelevated shell, never walk another user's profile.
++  string archive=(location??Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))+@"\ClashVerge-T\links-"+Version;
++  Safe(archive);
++  string created=archive+@"\desktop-created";
++  Safe(created);Safe(files[6]);
++  if(undo&&File.Exists(created)&&File.ReadAllText(created)==Hash(files[6])){
++   File.Delete(files[6]);File.Delete(created);
++  }
++  for(int i=1;i<8;i++){
++   string path=files[i],save=archive+"\\"+i+".lnk";Safe(path);Safe(save);
++   if(undo){
++    if(File.Exists(save)&&!File.Exists(path)){Directory.CreateDirectory(Path.GetDirectoryName(path));File.Move(save,path);}
++    continue;
++   }
++   if(!File.Exists(path)||File.Exists(save))continue;
++   try{Validate(i,Legacy());}catch{continue;}
++   Directory.CreateDirectory(archive);
++   if(i>=6){
++    if(i==6&&Eq((string)Link(path).TargetPath,app))continue;
++    if(i==7&&File.Exists(files[6])&&!Eq((string)Link(files[6]).TargetPath,app))continue;
++   }
++   File.Move(path,save);
++   if(i>=6&&!File.Exists(files[6])){Make(files[6],app,"");File.WriteAllText(created,Hash(files[6]));}
++  }
++ }
++#if !TEST
++ [STAThread] static int Main(string[] args){
++  try{
++   string mode=args.Length==1?args[0]:"";
++   bool admin=new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
++   bool user=mode=="personal"||mode=="restore-links"||mode=="enable";
++   Check(admin!=user,"请使用普通账户启动安装器，并允许系统授权");
++   Paths(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
++     Environment.GetFolderPath(user?Environment.SpecialFolder.Programs:Environment.SpecialFolder.CommonPrograms),
++     Environment.GetFolderPath(user?Environment.SpecialFolder.DesktopDirectory:Environment.SpecialFolder.CommonDesktopDirectory));
++   approved=Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)+@"\clash-verge-service\cores";
++   if(user){
++    Personal(mode=="restore-links");
++    if(mode=="enable"&&Hash(app)==New){
++     var start=new ProcessStartInfo(app){UseShellExecute=false,WorkingDirectory=root};
++     start.EnvironmentVariables["CLASHVERGE_T_REPAIR_LOGON"]="enable";Process.Start(start);
++    }
++    return 0;
++   }
++   Layout();
++   if(mode=="prepare"){
++    if(Directory.Exists(stage))Directory.Move(stage,stage+"-interrupted-"+Guid.NewGuid().ToString("N"));
++    Directory.CreateDirectory(stage);return 0;
++   }
++   if(mode=="uninstall"){
++    Inspect(false,Legacy());Check(Hash(app)==New,"卸载器与当前版本不匹配");
++    for(int i=1;i<8;i++)if(File.Exists(files[i])){try{Validate(i,false);}catch{continue;}File.Delete(files[i]);}
++    return 0;
++   }
++   Check(mode=="install"||mode=="silent","参数错误");
++   if(!File.Exists(app)&&File.Exists(b+@"\done")&&!Directory.Exists(root)&&!File.Exists(core))Directory.Move(b,b+"-old-"+Guid.NewGuid().ToString("N"));
++   if(File.Exists(b+@"\before")){
++    bool pending=!File.Exists(b+@"\done");
++    if(pending||(mode=="install"&&Before()[0]!="-"&&MessageBox.Show("已安装此版本。是否回退到升级前的版本？\n选择“否”保留当前版本并校验。","ClashVerge-T",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes)){
++     Inspect(!File.Exists(app),Legacy());Undo(true);return 10;
++    }
++   }
++   bool fresh=!File.Exists(app);
++   bool desktop=fresh&&mode=="install"&&MessageBox.Show("是否创建桌面快捷方式？","ClashVerge-T",MessageBoxButtons.YesNo)==DialogResult.Yes;
++   Apply(desktop);
++   if(mode=="install"&&Legacy()&&MessageBox.Show("需要为当前账户启用登录自启并启动客户端吗？\n选择“否”保留现有设置。","ClashVerge-T",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes)return 11;
++   return 0;
++  }catch(Exception e){MessageBox.Show(e.Message,"ClashVerge-T",MessageBoxButtons.OK,MessageBoxIcon.Error);return 1;}
++ }
++#endif
++}
+diff --git a/scripts/unified/accepted.json b/scripts/unified/accepted.json
+new file mode 100644
+index 0000000..d212f1f
+--- /dev/null
++++ b/scripts/unified/accepted.json
+@@ -0,0 +1 @@
++[{"display":"2.6.0.10006","client":"9C084A236FB141FDB2F3784F1966A02016AC477664642AE42D9EC5742285C1DF","core":"3D8F0EE3EB5A968B9BBBB502A430AB2C247695FC14D0C0BA140DC4433DC575A1"}]
+diff --git a/scripts/unified/install.nsh b/scripts/unified/install.nsh
+new file mode 100644
+index 0000000..24f49df
+--- /dev/null
++++ b/scripts/unified/install.nsh
+@@ -0,0 +1,56 @@
++Section Install
++  !insertmacro SetContext
++  StrCpy $INSTDIR "$PROGRAMFILES64\Clash Verge"
++  StrCpy $R7 0
++  IfFileExists "$INSTDIR\clash-verge.exe" +2
++    StrCpy $R7 1
++  InitPluginsDir
++  SetOutPath "$PLUGINSDIR"
++  File "/oname=Upgrade.exe" "@HELPER@"
++  StrCpy $0 1
++  ExecWait '"$PLUGINSDIR\Upgrade.exe" prepare' $0
++  StrCmp $0 0 +2
++    Abort
++  StrCpy $R8 "$PROGRAMFILES64\ClashVerge-T Stage"
++  ClearErrors
++  SetOutPath "$R8"
++@COPY@
++  WriteUninstaller "$R8\uninstall.exe"
++  StrCpy $R9 1
++  IfErrors cleanup
++  SetOutPath "$PLUGINSDIR"
++  ${If} ${Silent}
++  ${OrIf} $PassiveMode = 1
++    ExecWait '"$PLUGINSDIR\Upgrade.exe" silent' $R9
++  ${Else}
++    ExecWait '"$PLUGINSDIR\Upgrade.exe" install' $R9
++  ${EndIf}
++cleanup:
++  SetOutPath "$PLUGINSDIR"
++@CLEAN@
++  RMDir "$R8\resources"
++  RMDir "$R8"
++  ${If} $R9 == 10
++    nsis_tauri_utils::RunAsUser "$PLUGINSDIR\Upgrade.exe" "restore-links"
++    MessageBox MB_OK "已还原升级前的安装。" /SD IDOK
++    SetErrorLevel 0
++    Quit
++  ${EndIf}
++  ${If} $R9 != 0
++  ${AndIf} $R9 != 11
++    SetErrorLevel 1
++    Abort
++  ${EndIf}
++  !insertmacro SetContext
++  ${If} $R7 == 1
++  WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
++@ASSOC@
++  ${EndIf}
++  ${If} $R9 == 11
++    nsis_tauri_utils::RunAsUser "$PLUGINSDIR\Upgrade.exe" "enable"
++    SetAutoClose true
++    StrCpy $PassiveMode 1
++  ${Else}
++    nsis_tauri_utils::RunAsUser "$PLUGINSDIR\Upgrade.exe" "personal"
++  ${EndIf}
++SectionEnd
+diff --git a/scripts/unified/prepare.py b/scripts/unified/prepare.py
+new file mode 100644
+index 0000000..6a68f93
+--- /dev/null
++++ b/scripts/unified/prepare.py
+@@ -0,0 +1,94 @@
++"""Build one guarded Tauri/NSIS installer. Run in the Windows client checkout."""
++from pathlib import Path
++import hashlib,json,sys,subprocess as sp,os,shutil,re
++base=Path(__file__).resolve().parent
++repo=base.parents[1]
++tauri=repo/'src-tauri'
++windows=tauri/'packages/windows'
++release=repo/'target/x86_64-pc-windows-msvc/release'
++def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest().upper()
++def run(*args,**kwargs):sp.run(args,check=True,cwd=repo,**kwargs)
++def prepare():
++    version=re.search("buildTag = 'v([0-9.]+)'",(repo/'src/services/project-release.ts').read_text(encoding='utf-8-sig')).group(1)
++    build=sum(x*y for x,y in zip(map(int,version.split('.')),(10000,100,1)))
++    cfg=json.loads((repo/'bundle1217.json').read_text(encoding='utf-8-sig'))
++    assert re.fullmatch(r'\d+\.\d{1,2}\.\d{1,2}',version)
++    client=release/'clash-verge.exe'
++    run('node',base/'verify.mjs',client,version)
++    payload={'clash-verge.exe':client}
++    for name in ['verge-mihomo','verge-mihomo-alpha']:
++        payload[name+'.exe']=tauri/'sidecar'/(name+'-x86_64-pc-windows-msvc.exe')
++    for name in cfg['bundle']['resources']:payload[name.replace('/','\\')]=tauri/name
++    digests={n:sha(p) for n,p in payload.items()}
++    assert digests['verge-mihomo.exe']==digests['verge-mihomo-alpha.exe']
++    hashes=(windows/'core-hashes.nsh').read_text(encoding='utf-8-sig').upper()
++    assert hashes.count(digests['verge-mihomo.exe'])==2
++    prior=json.loads((base/'accepted.json').read_text(encoding='utf-8-sig'))
++    prior=[p for p in prior if int(p['display'].split('.')[-1])<build]
++    source=(base/'Upgrade.cs').read_text(encoding='utf-8-sig')
++    def items(seq):return ','.join(json.dumps(x) for x in seq)
++    for key,value in dict(VERSION=version,BUILD=str(build),HASH=sha(client),CORE=digests['verge-mihomo.exe'],
++        NAMES=items([*payload,'uninstall.exe']),HASHES=items([*digests.values(),'generated']),
++        OLDER='||'.join('tag=="'+p['display']+'"' for p in prior) or 'false',
++        PREVIOUS='||'.join('(hash=="'+p['client']+'"&&digest=="'+p['core']+'")' for p in prior) or 'false').items():
++        source=source.replace('__'+key+'__',value)
++    work=repo/'target'/'unified'/sha(client)
++    work.mkdir(parents=True,exist_ok=True)
++    code=work/'Upgrade.cs';code.write_text(source,encoding='utf-8-sig')
++    compiler=Path(os.environ['WINDIR'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
++    helper=work/'Upgrade.exe'
++    for test in [True,False]:
++        out=work/'Test.exe' if test else helper
++        run(compiler,'/nologo','/optimize+','/platform:x64','/r:Microsoft.CSharp.dll','/r:System.Windows.Forms.dll',
++            '/out:'+str(out),*(['/target:exe','/define:TEST',base/'Fixtures.cs'] if test else ['/target:winexe']),code)
++    (work/'payload.json').write_text(json.dumps(digests,indent=2))
++    template=(windows/'installer-jzh-security-trial.nsi').read_text(encoding='utf-8-sig')
++    def splice(start,end,replacement):
++        nonlocal template
++        a=template.index(start);b=template.index(end,a+len(start))
++        template=template[:a]+replacement+template[b:]
++    splice('Var ReinstallPageCheck','; 7. Installation page','Var AppStartMenuFolder\n')
++    splice('; Use show readme button','; Show run app','')
++    splice('!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ConfirmShow','!define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipIfPassive','')
++    splice('  ${If} $INSTDIR == "${PLACEHOLDER_INSTALL_DIR}"','FunctionEnd','  StrCpy $INSTDIR "$PROGRAMFILES64\\Clash Verge"\n')
++    copy=template[template.index('  ; Copy main executable'):template.index('  ; Publish the bundled cores')]
++    assoc=template[template.index('  ; Create file associations'):template.index('  WriteUninstaller')]
++    section=(base/'install.nsh').read_text(encoding='utf-8-sig').replace('@COPY@',copy.replace('$INSTDIR','$R8')).replace('@ASSOC@',assoc)
++    section=section.replace('@HELPER@',str(helper)).replace('@CLEAN@','\n'.join('  Delete "$R8\\'+n+'"' for n in [*payload,'uninstall.exe']))
++    splice('Section Install\n','Function .onInstSuccess',section+'\n')
++    splice('  ; Remove cached window state files','  ; Delete the app directory','  !insertmacro SetContext\n')
++    splice('  ; A failed core upgrade','  ; Delete app associations','')
++    splice('  ; Delete uninstaller','Function RestorePreviousInstallLocation',r'''
++  Delete "$INSTDIR\uninstall.exe"
++  RMDir "$INSTDIR\resources"
++  RMDir "$INSTDIR"
++  DeleteRegKey SHCTX "${UNINSTKEY}"
++SectionEnd
++
++''')
++    template=template.replace('  !insertmacro CheckIfAppIsRunning "$INSTDIR\\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"\n  !insertmacro CheckAllVergeProcesses',r'''  InitPluginsDir
++  SetOutPath "$PLUGINSDIR"
++  File "/oname=Upgrade.exe" "@HELPER@"
++  ExecWait '"$PLUGINSDIR\Upgrade.exe" uninstall' $0
++  StrCmp $0 0 +2
++    Abort'''.replace('@HELPER@',str(helper)))
++    assert 'uninstall\' $0' in template
++    template=template[:template.index('Function CreateOrUpdateStartMenuShortcut')]
++    template=template.replace('Name "${PRODUCTNAME}"','Name "ClashVerge-T"')
++    template=template.replace('VIAddVersionKey "ProductName" "${PRODUCTNAME}"','VIAddVersionKey "ProductName" "ClashVerge-T"').replace('VIProductVersion "${VERSIONWITHBUILD}"',f'VIProductVersion "{version}.0"').replace('VIAddVersionKey "FileVersion" "${VERSION}"',f'VIAddVersionKey "FileVersion" "{version}"').replace('VIAddVersionKey "ProductVersion" "${VERSION}"',f'VIAddVersionKey "ProductVersion" "{version}"')
++    template=template.replace('Function .onInit\n',r'''Function .onInit
++  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Global\ClashVergeTUnifiedSetup") p .r0 ?e'
++  Pop $1
++  ${If} $0 == 0
++  ${OrIf} $1 == 183
++    Abort
++  ${EndIf}
++''')
++    (windows/'unified.generated.nsi').write_text(template,encoding='utf-8')
++    cfg['bundle']['windows']['nsis']['template']='./packages/windows/unified.generated.nsi'
++    (work/'config.json').write_text(json.dumps(cfg))
++    print(work,flush=True)
++    if '--test' in sys.argv:
++        import uuid
++        run(work/'Test.exe',repo.parent/('ut-'+uuid.uuid4().hex[:12]),*payload.values())
++if __name__=='__main__':prepare()
+diff --git a/scripts/unified/verify.mjs b/scripts/unified/verify.mjs
+new file mode 100644
+index 0000000..e31a25f
+--- /dev/null
++++ b/scripts/unified/verify.mjs
+@@ -0,0 +1,23 @@
++import fs from 'node:fs'
++import path from 'node:path'
++import {brotliDecompressSync} from 'node:zlib'
++import assert from 'node:assert/strict'
++const build='target/x86_64-pc-windows-msvc/release'
++const roots=fs.readdirSync(build+'/build/clash-verge').map(d=>build+'/build/clash-verge/'+d+'/out/tauri-codegen-assets').filter(fs.existsSync)
++const chunks=new Map()
++for(const root of roots)for(const name of fs.readdirSync(root).filter(n=>n.endsWith('.js'))){
++  const bytes=fs.readFileSync(path.join(root,name))
++  let js
++  try{js=brotliDecompressSync(bytes)}catch{js=bytes}
++  if(js.includes('v'+process.argv[3]) && !js.includes('v'+process.argv[3]+'-rc') || js.includes('编译版项目') || js.includes('检查编译版更新')) chunks.set(name,{bytes,js})
++}
++const jsFiles=fs.readdirSync('dist/assets').filter(n=>n.endsWith('.js')).map(n=>fs.readFileSync('dist/assets/'+n))
++const binary=process.argv[2] && fs.readFileSync(process.argv[2])
++let main=false
++for(const [name,{bytes,js}] of chunks){
++ if(!jsFiles.some(x=>x.equals(js)))continue
++ if(js.includes('v'+process.argv[3]) && !js.includes('v'+process.argv[3]+'-rc') && js.includes('Mihomo-Tailscale-Core'))main=true
++ if(binary)assert(binary.includes(bytes),'missing '+name)
++ console.log('matched',name,js.length)
++}
++assert(main,'missing current frontend')
+diff --git a/src-tauri/src/utils/resolve/mod.rs b/src-tauri/src/utils/resolve/mod.rs
+index 1e0726e..1c9b6e0 100644
+--- a/src-tauri/src/utils/resolve/mod.rs
++++ b/src-tauri/src/utils/resolve/mod.rs
+@@ -61,6 +61,15 @@ async fn resolve_setup() {
+     init_startup_script().await;
+     init_service_manager().await;
+     let config_initialized = init_verge_config_before_window().await;
++    // Only the non-elevated repair launcher passes this per-process preference,
++    // after the user asks to restore logon startup. Use the normal settings path.
++    #[cfg(target_os = "windows")]
++    if config_initialized && std::env::var("CLASHVERGE_T_REPAIR_LOGON").as_deref() == Ok("enable")
++        && !tauri_plugin_clash_verge_sysinfo::is_current_app_handle_admin(Handle::app_handle())
++    {
++        let patch = crate::config::IVerge { enable_auto_launch: Some(true), ..Default::default() };
++        logging_error!(Type::Setup, feat::patch_verge(&patch, false).await);
++    }
+     init_window().await;
+     feat::reconcile_startup_tun_availability().await;
+     init_resources().await;
+diff --git a/src-tauri/src/utils/schtasks.rs b/src-tauri/src/utils/schtasks.rs
+index cfa90a2..1a1106a 100644
+--- a/src-tauri/src/utils/schtasks.rs
++++ b/src-tauri/src/utils/schtasks.rs
+@@ -15,13 +15,13 @@ use windows::{
+         System::{
+             Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize},
+             TaskScheduler::{
+-                ITaskFolder, ITaskService, TASK_CREATE, TASK_CREATION, TASK_LOGON_INTERACTIVE_TOKEN, TASK_UPDATE,
++                IExecAction, ITaskFolder, ITaskService, TASK_CREATE, TASK_CREATION, TASK_LOGON_INTERACTIVE_TOKEN, TASK_UPDATE,
+                 TaskScheduler,
+             },
+             Variant::VARIANT,
+         },
+     },
+-    core::{BSTR, Error as WindowsError},
++    core::{BSTR, Error as WindowsError, Interface},
+ };
+ use winreg::{
+     RegKey,
+@@ -184,6 +184,33 @@ impl ScheduledTasks {
+             Err(error) if task_missing(&error) => return Ok(TaskOwner::Missing),
+             Err(error) => return Err(error).with_context(|| format!("failed to find the {} task", mode.name())),
+         };
++        // A task name alone is never authority to replace or remove an action.
++        let actions = unsafe { task.Definition()?.Actions()? };
++        let mut count = 0;
++        unsafe { actions.Count(&mut count)? };
++        if count != 1 {
++            return Ok(TaskOwner::OtherUser);
++        }
++        let Ok(action) = (unsafe { actions.get_Item(1)? }).cast::<IExecAction>() else {
++            return Ok(TaskOwner::OtherUser);
++        };
++        let mut path = BSTR::new();
++        let mut args = BSTR::new();
++        unsafe {
++            action.Path(&mut path)?;
++            action.Arguments(&mut args)?;
++        }
++        let path = String::try_from(&path)?;
++        let args = String::try_from(&args)?;
++        let current = std::env::current_exe()?;
++        let exe = dunce::simplified(&current);
++        let old = exe.parent().and_then(Path::parent)
++            .map(|p| p.join("JZH-MT for Clash Verge").join("JZH-Launcher.exe"));
++        let legacy = mode == TaskMode::User && args == "--autostart"
++            && old.is_some_and(|p| path.eq_ignore_ascii_case(&p.to_string_lossy()));
++        if !legacy && (!args.is_empty() || !path.eq_ignore_ascii_case(&exe.to_string_lossy())) {
++            return Ok(TaskOwner::OtherUser);
++        }
+         let principal_sid = (|| {
+             let principal = unsafe { task.Definition()?.Principal()? };
+             let mut user = BSTR::new();
+@@ -194,7 +221,12 @@ impl ScheduledTasks {
+             }
+             account_sid(&user)
+         })()
+-        .with_context(|| format!("failed to identify the owner of the {} task", mode.name()))?;
++        .with_context(|| format!("failed to identify the owner of the {} task", mode.name()));
++        let principal_sid = match principal_sid {
++            Ok(sid) => sid,
++            Err(_) if legacy => return Ok(TaskOwner::OtherUser),
++            Err(e) => return Err(e),
++        };
+ 
+         Ok(if principal_sid == self.user_sid {
+             TaskOwner::CurrentUser
+@@ -264,10 +296,15 @@ fn startup_entry_for_removal() -> Result<Option<RegKey>> {
+         .open_subkey_with_flags(RUN_KEY, KEY_QUERY_VALUE)
+         .and_then(|key| key.get_raw_value(RUN_VALUE));
+     match entry {
+-        Ok(_) => hkcu
+-            .open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE)
+-            .map(Some)
+-            .context("failed to open the current user's Run key for cleanup"),
++        Ok(_) => {
++            let key = hkcu.open_subkey_with_flags(RUN_KEY, KEY_QUERY_VALUE | KEY_SET_VALUE)?;
++            let value: String = key.get_value(RUN_VALUE)?;
++            let current = std::env::current_exe()?;
++            let exe = dunce::simplified(&current).to_string_lossy();
++            ensure!(value.eq_ignore_ascii_case(&exe) || value.eq_ignore_ascii_case(&format!("\"{exe}\"")),
++                "The existing Run entry points to a different program. No changes made.");
++            Ok(Some(key))
++        }
+         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+         Err(error) => Err(error).context("failed to inspect the per-user startup entry"),
+     }
+@@ -295,6 +332,13 @@ fn enable_auto_launch(
+         TaskMode::Admin => admin_task,
+     };
+ 
++    // An unrelated or unresolved task must remain untouched. Use the existing
++    // per-user Run fallback; disabling startup removes that same verified value.
++    if mode == TaskMode::User && target == TaskOwner::OtherUser {
++        let current = std::env::current_exe()?;
++        startup_entry_for_removal()?;
++        return write_startup_entry(dunce::simplified(&current));
++    }
+     ensure!(
+         target != TaskOwner::OtherUser,
+         "the {} auto-launch task belongs to another Windows account",
+diff --git a/src/services/project-release.ts b/src/services/project-release.ts
+index 43fb8f5..3b2231a 100644
+--- a/src/services/project-release.ts
++++ b/src/services/project-release.ts
+@@ -1,5 +1,5 @@
+ export const projectRepo = 'https://github.com/Jiang831/Mihomo-Tailscale-Core'
+-export const buildTag = 'v1.0.4'
++export const buildTag = 'v1.0.6'
+ export const projectFeed = 'https://api.github.com/repos/Jiang831/Mihomo-Tailscale-Core/releases?per_page=50'
+ 
+ const tagPattern = /^v(\d{1,6})\.(\d{1,6})\.(\d{1,6})(?:-(alpha|beta|rc)\.(\d{1,6}))?$/
