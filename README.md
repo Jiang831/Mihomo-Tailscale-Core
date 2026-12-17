@@ -21,3 +21,5 @@ Windows 客户端基于 Clash Verge Rev。Android 客户端基于 ClashMetaForAn
 ## 项目维护
 
 [上游检查与发版维护](docs/MAINTENANCE.md) · [发版附件规范](docs/MAINTENANCE.md#发版附件与版本资料)
+
+[日常更新与正式发布规程](RELEASE-PROCESS.md)

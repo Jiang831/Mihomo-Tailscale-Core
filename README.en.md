@@ -21,3 +21,5 @@ Windows uses Clash Verge Rev. The Android app builds on ClashMetaForAndroid and 
 ## Maintenance
 
 [Upstream checks and release maintenance](docs/MAINTENANCE.md) · [Release download layout](docs/MAINTENANCE.md#发版附件与版本资料)
+
+[Maintenance and release procedure (Chinese)](RELEASE-PROCESS.md)
