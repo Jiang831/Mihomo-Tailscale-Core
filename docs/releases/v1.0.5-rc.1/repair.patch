@@ -1,0 +1,133 @@
+diff --git a/src-tauri/src/utils/resolve/mod.rs b/src-tauri/src/utils/resolve/mod.rs
+index 1e0726e..1c9b6e0 100644
+--- a/src-tauri/src/utils/resolve/mod.rs
++++ b/src-tauri/src/utils/resolve/mod.rs
+@@ -61,6 +61,15 @@ async fn resolve_setup() {
+     init_startup_script().await;
+     init_service_manager().await;
+     let config_initialized = init_verge_config_before_window().await;
++    // Only the non-elevated repair launcher passes this per-process preference,
++    // after the user asks to restore logon startup. Use the normal settings path.
++    #[cfg(target_os = "windows")]
++    if config_initialized && std::env::var("CLASHVERGE_T_REPAIR_LOGON").as_deref() == Ok("enable")
++        && !tauri_plugin_clash_verge_sysinfo::is_current_app_handle_admin(Handle::app_handle())
++    {
++        let patch = crate::config::IVerge { enable_auto_launch: Some(true), ..Default::default() };
++        logging_error!(Type::Setup, feat::patch_verge(&patch, false).await);
++    }
+     init_window().await;
+     feat::reconcile_startup_tun_availability().await;
+     init_resources().await;
+diff --git a/src-tauri/src/utils/schtasks.rs b/src-tauri/src/utils/schtasks.rs
+index cfa90a2..1a1106a 100644
+--- a/src-tauri/src/utils/schtasks.rs
++++ b/src-tauri/src/utils/schtasks.rs
+@@ -15,13 +15,13 @@ use windows::{
+         System::{
+             Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize},
+             TaskScheduler::{
+-                ITaskFolder, ITaskService, TASK_CREATE, TASK_CREATION, TASK_LOGON_INTERACTIVE_TOKEN, TASK_UPDATE,
++                IExecAction, ITaskFolder, ITaskService, TASK_CREATE, TASK_CREATION, TASK_LOGON_INTERACTIVE_TOKEN, TASK_UPDATE,
+                 TaskScheduler,
+             },
+             Variant::VARIANT,
+         },
+     },
+-    core::{BSTR, Error as WindowsError},
++    core::{BSTR, Error as WindowsError, Interface},
+ };
+ use winreg::{
+     RegKey,
+@@ -184,6 +184,33 @@ impl ScheduledTasks {
+             Err(error) if task_missing(&error) => return Ok(TaskOwner::Missing),
+             Err(error) => return Err(error).with_context(|| format!("failed to find the {} task", mode.name())),
+         };
++        // A task name alone is never authority to replace or remove an action.
++        let actions = unsafe { task.Definition()?.Actions()? };
++        let mut count = 0;
++        unsafe { actions.Count(&mut count)? };
++        if count != 1 {
++            return Ok(TaskOwner::OtherUser);
++        }
++        let Ok(action) = (unsafe { actions.get_Item(1)? }).cast::<IExecAction>() else {
++            return Ok(TaskOwner::OtherUser);
++        };
++        let mut path = BSTR::new();
++        let mut args = BSTR::new();
++        unsafe {
++            action.Path(&mut path)?;
++            action.Arguments(&mut args)?;
++        }
++        let path = String::try_from(&path)?;
++        let args = String::try_from(&args)?;
++        let current = std::env::current_exe()?;
++        let exe = dunce::simplified(&current);
++        let old = exe.parent().and_then(Path::parent)
++            .map(|p| p.join("JZH-MT for Clash Verge").join("JZH-Launcher.exe"));
++        let legacy = mode == TaskMode::User && args == "--autostart"
++            && old.is_some_and(|p| path.eq_ignore_ascii_case(&p.to_string_lossy()));
++        if !legacy && (!args.is_empty() || !path.eq_ignore_ascii_case(&exe.to_string_lossy())) {
++            return Ok(TaskOwner::OtherUser);
++        }
+         let principal_sid = (|| {
+             let principal = unsafe { task.Definition()?.Principal()? };
+             let mut user = BSTR::new();
+@@ -194,7 +221,12 @@ impl ScheduledTasks {
+             }
+             account_sid(&user)
+         })()
+-        .with_context(|| format!("failed to identify the owner of the {} task", mode.name()))?;
++        .with_context(|| format!("failed to identify the owner of the {} task", mode.name()));
++        let principal_sid = match principal_sid {
++            Ok(sid) => sid,
++            Err(_) if legacy => return Ok(TaskOwner::OtherUser),
++            Err(e) => return Err(e),
++        };
+ 
+         Ok(if principal_sid == self.user_sid {
+             TaskOwner::CurrentUser
+@@ -264,10 +296,15 @@ fn startup_entry_for_removal() -> Result<Option<RegKey>> {
+         .open_subkey_with_flags(RUN_KEY, KEY_QUERY_VALUE)
+         .and_then(|key| key.get_raw_value(RUN_VALUE));
+     match entry {
+-        Ok(_) => hkcu
+-            .open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE)
+-            .map(Some)
+-            .context("failed to open the current user's Run key for cleanup"),
++        Ok(_) => {
++            let key = hkcu.open_subkey_with_flags(RUN_KEY, KEY_QUERY_VALUE | KEY_SET_VALUE)?;
++            let value: String = key.get_value(RUN_VALUE)?;
++            let current = std::env::current_exe()?;
++            let exe = dunce::simplified(&current).to_string_lossy();
++            ensure!(value.eq_ignore_ascii_case(&exe) || value.eq_ignore_ascii_case(&format!("\"{exe}\"")),
++                "The existing Run entry points to a different program. No changes made.");
++            Ok(Some(key))
++        }
+         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+         Err(error) => Err(error).context("failed to inspect the per-user startup entry"),
+     }
+@@ -295,6 +332,13 @@ fn enable_auto_launch(
+         TaskMode::Admin => admin_task,
+     };
+ 
++    // An unrelated or unresolved task must remain untouched. Use the existing
++    // per-user Run fallback; disabling startup removes that same verified value.
++    if mode == TaskMode::User && target == TaskOwner::OtherUser {
++        let current = std::env::current_exe()?;
++        startup_entry_for_removal()?;
++        return write_startup_entry(dunce::simplified(&current));
++    }
+     ensure!(
+         target != TaskOwner::OtherUser,
+         "the {} auto-launch task belongs to another Windows account",
+diff --git a/src/services/project-release.ts b/src/services/project-release.ts
+index 43fb8f5..1a4f307 100644
+--- a/src/services/project-release.ts
++++ b/src/services/project-release.ts
+@@ -1,5 +1,5 @@
+ export const projectRepo = 'https://github.com/Jiang831/Mihomo-Tailscale-Core'
+-export const buildTag = 'v1.0.4'
++export const buildTag = 'v1.0.5-rc.1'
+ export const projectFeed = 'https://api.github.com/repos/Jiang831/Mihomo-Tailscale-Core/releases?per_page=50'
+ 
+ const tagPattern = /^v(\d{1,6})\.(\d{1,6})\.(\d{1,6})(?:-(alpha|beta|rc)\.(\d{1,6}))?$/

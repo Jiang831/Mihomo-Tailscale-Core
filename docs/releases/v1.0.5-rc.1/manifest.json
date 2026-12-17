@@ -1,0 +1,14 @@
+{
+  "version": "v1.0.5-rc.1",
+  "status": "pending-device-test",
+  "base": "v1.0.4",
+  "assets": {
+    "ClashMeta-T-2.11.40-arm64-v8a.apk": "60f9473f78cc2112f70616720237cabbc1ba5ebd4bf1e07a39d4861977d7cd46",
+    "JZH-MT-Core-v1.19.35-JZH-MT.1217-rc2-windows-amd64.exe": "3d8f0ee3eb5a968b9bbbb502a430ab2c247695fc14d0c0ba140dc4433dc575a1",
+    "ClashVerge-T-v1.0.5-rc.1-Windows-x64-Repair.exe": "d3a597d4b856a1d34c08af59f393becc64470c225e2c3b8f384c238f9af7567a"
+  },
+  "windows_client_sha256": "a30691b0e022a8db4dfd7c4fe3cae8f67d9a4268e7583773474e8e1c4f8501a9",
+  "android_size": 50793701,
+  "android_certificate_sha256": "267dab742235861da602979ddcea2b87be109839f7b31339f3d9d64ddc73a370",
+  "android_version_code": 211040
+}
