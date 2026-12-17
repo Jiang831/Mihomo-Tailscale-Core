@@ -4,6 +4,8 @@
 
 Mihomo&Tailscale-Core ships complete clients for Windows and Android with a shared Mihomo/Tailscale core. Install the client, import your configuration, and grant system permissions as needed.
 
+[v1.0.3-rc.1 · Pre-release. Device upgrades and node identity retention remain unverified](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/tag/v1.0.3-rc.1)
+
 ## Stable downloads
 
 | Download | Version |

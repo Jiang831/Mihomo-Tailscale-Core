@@ -4,6 +4,8 @@
 
 Mihomo&Tailscale-Core 为 Windows 和 Android 提供完整客户端。两端共用 Mihomo/Tailscale 核心。安装后可直接导入配置并完成系统授权。
 
+[v1.0.3-rc.1 · 预发行版，未验证真机升级和节点身份保留](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/tag/v1.0.3-rc.1)
+
 ## 正式下载
 
 | 下载 | 版本 |

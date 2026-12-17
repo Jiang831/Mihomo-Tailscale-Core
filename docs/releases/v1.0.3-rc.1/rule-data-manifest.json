@@ -1,0 +1,11 @@
+{
+  "files": {
+    "geoip.metadb": "83d74f5ddede7aa8a842e4025318f5428e06db969593a9210b92c80b17c09c1d",
+    "ASN.mmdb": "81565a450281c949fc83745f5ec9cfea70b035163b1152b055645884765d153d",
+    "geoip.dat": "da52ccc180f6ae2e76bf66ad1de4492b3bb449c15af2363c53bf13bbc348a762",
+    "geosite.dat": "8ea326363e981660d6cf90ea0d5554f1ed9f8fcfdbb3abee1085a8eaa910dc99",
+    "DB-IP-COPYRIGHT.txt": "5c7accf86e8404f785225369fab7a37a2840cb72ff173413d9f2fe43d54c8679",
+    "V2FLY-LICENSE.txt": "b9d84a22870d3f21c91a4c6e410c9cc51d00902f5233ad0c84011479244bf7d2",
+    "BundleMRS.7z": "d575ef0dbc71a16e1a79d89ff113d762f4da537e83b00ec164db13f93e57e15a"
+  }
+}
