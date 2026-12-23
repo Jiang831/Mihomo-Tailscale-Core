@@ -43,9 +43,9 @@
     "patch_sha256": "323198a1f08f276875b6dc5b7a32312484743428a34648bbd903cce1f2d7edbc"
   },
   "management_module": {
-    "name": "luci-app-mt-openclash_1.0.0_all.ipk",
-    "version": "1.0.0",
-    "sha256": "12254e9179a1600f634bcccd66202e8542c902a489a358b7f96012bf6ae64c24",
-    "size": 12628
+    "name": "luci-app-mt-openclash_1.2.1_all.ipk",
+    "version": "1.2.1",
+    "sha256": "5dc0e57e3b576e7f5c2d5556e5d6ecd9d41f988830a74ef0e99eae871256a406",
+    "size": 20119
   }
 }

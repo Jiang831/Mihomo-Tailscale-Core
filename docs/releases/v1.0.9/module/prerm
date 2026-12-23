@@ -1,0 +1,20 @@
+#!/bin/sh
+[ -z "${IPKG_INSTROOT:-}" ] || exit 0
+/etc/init.d/mt-openclash stop
+/etc/init.d/mt-openclash disable
+if [ "$1" = remove ] && [ -f /etc/mt-openclash/managed.sha ];then
+ while read -r digest f;do
+  case "$f" in
+   /usr/lib/lua/luci/view/openclash/update.htm) n=page;;
+   /usr/lib/lua/luci/view/openclash/status.htm) n=status;;
+   /www/luci-static/resources/openclash/js/status.js) n=js;;
+   /usr/share/openclash/openclash.sh) n=sub;;
+   *) continue;;
+  esac
+  src=/etc/mt-openclash/original/$n
+  if [ -f "$src" ] && [ "$(sha256sum "$f"|cut -d' ' -f1)" = "$digest" ];then
+   t=$(mktemp "$f.XXXXXX") && cp -p "$src" "$t" && mv "$t" "$f"
+  fi
+ done </etc/mt-openclash/managed.sha
+fi
+exit 0
