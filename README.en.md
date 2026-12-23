@@ -10,14 +10,15 @@ Android now checks this project for updates. Install 2.11.40 manually once to en
 
 | Download | Version |
 | --- | --- |
-| [Android ARM64 APK](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.7/ClashMeta-T-2.11.40-arm64-v8a.apk) | 2.11.40 |
-| [Windows x64 unified installer](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.7/ClashVerge-T-1.0.6-x64-setup.exe) | 1.0.6 |
-| [Standalone Windows x64 core](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.7/JZH-MT-Core-v1.19.35-JZH-MT.1217-rc2-windows-amd64.exe) | v1.19.35-JZH-MT.1217-rc2 |
-| [OpenClash core for x86_64 routers](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.7/clash-linux-amd64-v1.tar.gz) | alpha-gbc76c13 |
+| [Android ARM64 APK](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.8/ClashMeta-T-2.11.40-arm64-v8a.apk) | 2.11.40 |
+| [Windows x64 unified installer](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.8/ClashVerge-T-1.0.6-x64-setup.exe) | 1.0.6 |
+| [Standalone Windows x64 core](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.8/JZH-MT-Core-v1.19.35-JZH-MT.1217-rc2-windows-amd64.exe) | v1.19.35-JZH-MT.1217-rc2 |
+| [OpenClash core for x86_64 routers](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.8/clash-linux-amd64-v1.tar.gz) | alpha-gbc76c13 |
+| [OpenClash management module](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.8/luci-app-mt-openclash_1.0.0_all.ipk) | 1.0.0 |
 
-This release adds the router core. Existing Windows and Android users can skip this update.
+This release adds the OpenClash management module. The four previous binaries are unchanged.
 
-[Release information](docs/releases/v1.0.7/README.md)
+[Release information](docs/releases/v1.0.8/README.md)
 
 Windows uses Clash Verge Rev. The Android app builds on ClashMetaForAndroid and incorporates the ClashMeta-T Android adaptations. This project is an independent third-party distribution.
 

@@ -10,14 +10,15 @@ Android 首页新增“检查编译版更新”。首次请手动覆盖安装 2.
 
 | 下载 | 版本 |
 | --- | --- |
-| [Android ARM64 APK](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.7/ClashMeta-T-2.11.40-arm64-v8a.apk) | 2.11.40 |
-| [Windows x64 统一安装包](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.7/ClashVerge-T-1.0.6-x64-setup.exe) | 1.0.6 |
-| [Windows x64 独立核心](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.7/JZH-MT-Core-v1.19.35-JZH-MT.1217-rc2-windows-amd64.exe) | v1.19.35-JZH-MT.1217-rc2 |
-| [OpenClash 旁路由核心 x86_64](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.7/clash-linux-amd64-v1.tar.gz) | alpha-gbc76c13 |
+| [Android ARM64 APK](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.8/ClashMeta-T-2.11.40-arm64-v8a.apk) | 2.11.40 |
+| [Windows x64 统一安装包](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.8/ClashVerge-T-1.0.6-x64-setup.exe) | 1.0.6 |
+| [Windows x64 独立核心](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.8/JZH-MT-Core-v1.19.35-JZH-MT.1217-rc2-windows-amd64.exe) | v1.19.35-JZH-MT.1217-rc2 |
+| [OpenClash 旁路由核心 x86_64](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.8/clash-linux-amd64-v1.tar.gz) | alpha-gbc76c13 |
+| [OpenClash 通用管理模块](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.8/luci-app-mt-openclash_1.0.0_all.ipk) | 1.0.0 |
 
-本版新增旁路由核心，Windows 和 Android 用户无需重复安装。
+本版新增 OpenClash 管理模块，原四件无需重复安装。
 
-[版本资料](docs/releases/v1.0.7/README.md)
+[版本资料](docs/releases/v1.0.8/README.md)
 
 Windows 客户端基于 Clash Verge Rev。Android 客户端基于 ClashMetaForAndroid，并整合 ClashMeta-T 的 Android 适配。本项目为独立第三方发行。
 

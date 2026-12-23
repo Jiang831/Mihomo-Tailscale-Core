@@ -41,5 +41,11 @@
     "commit": "bc76c1398c6e70089367a30169d0df7c7f77c42d",
     "version": "alpha-gbc76c13",
     "patch_sha256": "323198a1f08f276875b6dc5b7a32312484743428a34648bbd903cce1f2d7edbc"
+  },
+  "management_module": {
+    "name": "luci-app-mt-openclash_1.0.0_all.ipk",
+    "version": "1.0.0",
+    "sha256": "12254e9179a1600f634bcccd66202e8542c902a489a358b7f96012bf6ae64c24",
+    "size": 12628
   }
 }

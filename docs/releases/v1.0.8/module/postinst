@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+[ -z "${IPKG_INSTROOT:-}" ] || exit 0
+umask 077
+mkdir -p /etc/mt-openclash/packages /tmp/mt-core
+(cd /usr/share/mt-core && sha256sum -c files.sha >/dev/null)
+/etc/init.d/mt-openclash enable
+/etc/init.d/mt-openclash restart

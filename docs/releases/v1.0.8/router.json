@@ -1,0 +1,9 @@
+{
+  "name": "clash-linux-amd64-v1.tar.gz",
+  "arch": "linux-amd64-v1",
+  "version": "alpha-gbc76c13",
+  "sha256": "60257f0ef94d7f7268c1791e6d2a1780936f25004523e449b141be931085400f",
+  "size": 22702604,
+  "core_sha256": "f38f8710bfe80003c21dff5339d7f3fc6618b22e7adaf7775cb3508e69748027",
+  "core_size": 61989026
+}

@@ -1,0 +1,58 @@
+<section id="mt-enhanced" style="padding:10px 14px;border:1px solid #608aaa66;border-radius:6px;margin:6px 0;flex:none">
+<style>
+#mt-enhanced .mt-line{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+#mt-enhanced .mt-line>span{display:flex;flex:1 1 145px}
+#mt-enhanced button.footer-btn{display:flex;gap:6px;justify-content:center;align-items:center;height:36px;flex:1;width:100%;border:0;border-radius:5px;background:#3b82f6;color:white;font-size:13px;cursor:pointer;padding:0 12px}
+#mt-enhanced button#mt-restore{background:#0f897d}
+#mt-enhanced button:hover{filter:brightness(1.1)}
+#mt-enhanced button:disabled{opacity:.48;pointer-events:none}
+#mt-enhanced span:has(button:disabled){cursor:not-allowed}
+#mt-note,#mt-saved{margin-top:6px;line-height:1.45;overflow-wrap:anywhere}
+</style>
+<div class="mt-line"><strong style="flex:1 1 265px">Mihomo&amp;Tailscale-Core · x86_64</strong>
+<span title="点击后检查本项目 GitHub 最新正式版。有新构建就直接下载、校验并更新，不再弹窗。无变化不重启。切换时连接会短暂中断，验证失败将尝试自动回退。不更新插件或订阅。"><button type="button" id="mt-update" class="footer-btn" disabled><svg width="14" height="14"><use href="#oc-icon-download"/></svg>检查并更新</button></span>
+<span id="mt-help" title="正在核验备份"><button type="button" id="mt-restore" class="footer-btn" disabled><svg width="14" height="14"><use href="#oc-icon-history"/></svg>恢复备份</button></span></div>
+<div id="mt-saved">正在核验上一版核心…</div>
+<div role="status" id="mt-note">仅在点击时操作，切换会短暂中断连接。</div>
+<details style="margin-top:6px"><summary style="cursor:pointer" id="mt-health">增强模块与插件兼容性</summary>
+<div class="mt-line" style="margin-top:8px">
+<span title="检查本项目正式发布的通用模块，有新版时直接安装。仅更新管理界面和接入工具，不下载本地适配器，不切换核心。"><button type="button" id="mt-module" class="footer-btn" disabled>检查并更新模块</button></span>
+<span id="mt-tip" title="暂无模块备份"><button type="button" id="mt-undo" class="footer-btn" style="background:#0f897d" disabled>恢复模块备份</button></span>
+<span title="核对官方插件结构并恢复兼容的接入点，不更新订阅、不切换核心。遇到未知结构将停止。"><button type="button" id="mt-repair" class="footer-btn" disabled>检查并修复</button></span></div>
+<div id="mt-prev" style="margin-top:6px"></div>
+<div>插件升级后自动检测，通常在 90 秒内完成。下方官方源可能覆盖增强版。</div>
+</details></section>
+<script>
+(function(){
+ const by=id=>document.getElementById('mt-'+id),up=by('update'),back=by('restore'),note=by('note'),saved=by('saved'),help=by('help');
+ const mod=by('module'),undo=by('undo'),repair=by('repair');
+ const labels={maintenance:'正在维护通用模块…',modsame:'增强模块已是最新版本。',moddone:'模块已切换，请刷新。',modfail:'模块操作失败，请核对版本、备份及兼容状态。',repaired:'接入点已核验，请刷新。',idle:'点击检查并更新后，有新构建将直接安装。',checking:'检查 GitHub 正式版中…',installing:'正在校验并安装增强核心…',restoring:'正在校验并恢复上一版核心…',switching:'正在切换并核验核心，断连保护已启动。',same:'已是最新构建，无需更新。',missing:'暂无适用的正式包或校验清单。',done:'增强核心已更新。',restored:'已恢复上一版核心。',rolledback:'切换失败，已自动回退。',failed:'检查或校验失败，未切换。请检查连接、空间及配置兼容性。',busy:'任务忙，请刷新查看。',expired:'备份已变化，请刷新。',manual:'无法确认回退结果，请从管理终端检查。',cleanup:'切换已完成，请检查旧备份清理结果。'};
+ let timer,item;
+ async function run(op,sha=''){
+  clearTimeout(timer);mod.disabled=undo.disabled=repair.disabled=up.disabled=back.disabled=true;item=null;
+  if(op!=='status')note.textContent=labels[op==='restore'?'restoring':op==='update'?'checking':'maintenance'];
+  try{
+   const res=await fetch('<%=url("admin","services","mt_openclash","action")%>',{method:'POST',credentials:'same-origin',cache:'no-store',body:new URLSearchParams({token:'<%=token%>',op,sha})});
+   if(!res.ok)throw Error();
+   const x=await res.json();
+   note.textContent=(x.installed&&x.installed!=='v0.0.0'?'当前 '+x.installed+' · ':'')+(labels[x.code]||labels.idle);
+   if(['maintenance','checking','installing','restoring','switching'].includes(x.code)){timer=setTimeout(()=>run('status'),2500);return}
+   by('health').textContent='增强模块 v'+(x.module||'—')+' · OpenClash '+(x.plugin||'未检测到')+' · '+(x.health==='ok'?'已接入':x.health==='incompatible'?'结构变化或组件缺失，请检查':'等待核验');
+   if(x.health==='incompatible')by('health').parentNode.open=true;
+   mod.disabled=repair.disabled=false;undo.disabled=!x.previous;
+   by('prev').textContent=x.previous?'模块备份 v'+x.previous.version+' · '+x.previous.stamp+' · '+(x.previous.size/1024).toFixed(1)+' KiB':'暂无模块备份，首次升级后保留上一版。';
+   by('tip').title=x.previous?'恢复上一版通用管理模块，保留核心和私有资料。':'没有可用模块备份，无法恢复。';
+   item=x.saved;
+   saved.textContent=item?'备份 · '+(item.tag==='local'?'本地构建':item.tag)+' · '+item.version+' · '+item.stamp+' · '+(item.size/1048576).toFixed(1)+' MiB':'暂无通过校验的可恢复核心';
+   help.title=item?'恢复下方备份，确认后仅切换核心，保留当前配置。当前可用核心将成为唯一备份。连接会短暂中断。备份 SHA-256 '+item.sha:'没有可用备份，或备份未通过完整性校验。首次成功更新后可恢复。';
+   up.disabled=x.code==='manual';back.disabled=up.disabled||!item;
+  }catch(e){note.textContent='读取失败，请刷新并确认任务状态，勿重复操作。'}
+ }
+ up.onclick=()=>{if(!up.disabled)run('update')};
+ back.onclick=()=>{if(!back.disabled&&item&&confirm(saved.textContent+'\n确认恢复此核心？连接会短暂中断，配置不变。'))run('restore',item.sha)};
+ mod.onclick=()=>{if(!mod.disabled)run('module')};
+ undo.onclick=()=>{if(!undo.disabled&&confirm('恢复上一版管理模块？'))run('undo')};
+ repair.onclick=()=>{if(!repair.disabled)run('repair')};
+ run('status');
+})();
+</script>
