@@ -47,5 +47,16 @@
     "version": "1.2.1",
     "sha256": "5dc0e57e3b576e7f5c2d5556e5d6ecd9d41f988830a74ef0e99eae871256a406",
     "size": 20119
+  },
+  "terminal_release": {
+    "version": "v1.0.10",
+    "windows": "1.0.7",
+    "android": "2.11.41",
+    "patches": {
+      "android-core.patch": "e41dc8e8579850675c911187db0990aa3767b135b873af6fc3f553f2191f7739",
+      "android.patch": "7cb6e1eca263fbb4cb039469cfd916b46e75c18f27b58bfb21ea11ea61f8c8e9",
+      "windows-core.patch": "8e51d06f1525f39ad11c182d6bbd8d1642244908f0d1f3691e1aa1932129cb19",
+      "windows.patch": "56f2bf61df58355de7c7fdd3d2039fdd39888911adc32140e1049c7b40c7b541"
+    }
   }
 }
