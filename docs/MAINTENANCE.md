@@ -24,20 +24,21 @@
 
 ## 发版附件与版本资料
 
-在发布说明顶部按以下顺序提供三个直接下载链接。GitHub Release 的手动上传附件为这三个成品。
+在发布说明顶部按以下顺序提供四个直接下载链接。GitHub Release 的手动上传附件为这四个成品。
 
 1. **Android**，ClashMeta-T ARM64 APK。
 2. **Windows**，ClashVerge-T x64 安装包。
 3. **独立核心**，Windows x64 版本。
+4. **OpenClash x86_64**，clash-linux-amd64-v1.tar.gz，另在版本资料中提供 router.json。
 
-把对应源码、构建说明、安装与回退指南、许可证、发行清单和 `SHA256SUMS.txt` 集中放在 `docs/releases/<tag>/`。发布说明在三个下载入口下放一个 **版本资料** 链接，指向同一发行标签下的 `docs/releases/<tag>/README.md`。资料索引内再列出源码和校验文件。
+把对应源码、构建说明、安装与回退指南、许可证、发行清单和 `SHA256SUMS.txt` 集中放在 `docs/releases/<tag>/`。发布说明在四个下载入口下放一个 **版本资料** 链接，指向同一发行标签下的 `docs/releases/<tag>/README.md`。资料索引内再列出源码和校验文件。
 
-发布前核对草稿里项目上传的附件恰好三个。确认三个直接下载链接和版本资料链接都能访问。GitHub 自动生成的仓库源码快照和发布证明由平台展示。此规范从 v1.0.2 之后的发行开始采用。
+发布前核对草稿里项目上传的附件恰好四个。确认四个直接下载链接和版本资料链接都能访问。GitHub 自动生成的仓库源码快照和发布证明由平台展示。四附件从 v1.0.7 开始，历史版本保持原样。
 
 ## 生成下一版草稿
 
 1. 用新的版本目录记录批准的产物及支持资料，更新发行清单和 `SHA256SUMS.txt`。写入产物的版本、Build ID、SHA-256 和实际验收证据。用与该目录对应的新标签标记经审核的源码提交。
-2. 按上面的规范准备三件成品和版本资料。以下以 `release-intake` 和 `v1.0.3` 为例，命令核对交付文件、标签内资料和远端提交，再创建 GitHub 草稿。
+2. 按上面的规范准备四件成品和版本资料。以下以 `release-intake` 和 `v1.0.3` 为例，命令核对交付文件、标签内资料和远端提交，再创建 GitHub 草稿。
 
 ```powershell
 python scripts/verify-release-intake.py release-intake v1.0.3 Jiang831/Mihomo-Tailscale-Core --records docs/releases/v1.0.3 --grouped --create-draft

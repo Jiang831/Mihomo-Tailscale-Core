@@ -32,8 +32,14 @@
   },
   "tailscale_official": {
     "repo": "tailscale/tailscale",
-    "tag": "v1.106.4",
-    "commit": "495fc46e0376ace00c2c941cafd9d43a7be01e73",
+    "tag": "v1.106.7",
+    "commit": "d2641f8fb86254fe12d145ff57e6846603ef0257",
     "scope": "security_reference"
+  },
+  "router": {
+    "repo": "MetaCubeX/mihomo",
+    "commit": "bc76c1398c6e70089367a30169d0df7c7f77c42d",
+    "version": "alpha-gbc76c13",
+    "patch_sha256": "323198a1f08f276875b6dc5b7a32312484743428a34648bbd903cce1f2d7edbc"
   }
 }

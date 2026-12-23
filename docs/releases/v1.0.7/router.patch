@@ -1,0 +1,5368 @@
+diff --git a/adapter/neo_crypto.go b/adapter/neo_crypto.go
+new file mode 100644
+index 00000000..dd3c9598
+--- /dev/null
++++ b/adapter/neo_crypto.go
+@@ -0,0 +1,137 @@
++package adapter
++
++import (
++	"bytes"
++	"crypto/aes"
++	"crypto/cipher"
++	"crypto/hmac"
++	"crypto/sha256"
++	"encoding/base64"
++	"fmt"
++	"strings"
++
++	"github.com/metacubex/mihomo/common/structure"
++)
++
++var (
++	neoFieldEncKey = []byte{
++		1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
++		17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
++	}
++	neoFieldMacKey = []byte{
++		33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
++		49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64,
++	}
++)
++
++// AesCtrHmacDecrypt decrypts a Base64URL-encoded payload produced by the Neo
++// field/subscription envelope:
++//
++//	raw = nonce(8B) || ciphertext || HMAC-SHA256(FIELD_MAC, nonce || ciphertext)[0:8]
++//	IV  = nonce(8B) || 0x00*8
++func AesCtrHmacDecrypt(encoded string) (string, error) {
++	raw, err := base64.URLEncoding.DecodeString(encoded)
++	if err != nil {
++		return "", fmt.Errorf("base64 decode failed: %w", err)
++	}
++	if len(raw) < 16 {
++		return "", fmt.Errorf("ciphertext too short")
++	}
++
++	payload := raw[:len(raw)-8]
++	tag := raw[len(raw)-8:]
++	nonce := raw[:8]
++	ciphertext := raw[8 : len(raw)-8]
++
++	mac := hmac.New(sha256.New, neoFieldMacKey)
++	mac.Write(payload)
++	expected := mac.Sum(nil)[:8]
++	if !hmac.Equal(expected, tag) {
++		return "", fmt.Errorf("tag verification failed")
++	}
++
++	block, err := aes.NewCipher(neoFieldEncKey)
++	if err != nil {
++		return "", fmt.Errorf("aes cipher creation failed: %w", err)
++	}
++
++	iv := make([]byte, aes.BlockSize)
++	copy(iv[:8], nonce)
++
++	plaintext := make([]byte, len(ciphertext))
++	cipher.NewCTR(block, iv).XORKeyStream(plaintext, ciphertext)
++	return string(plaintext), nil
++}
++
++// TryDecrypt attempts Neo field decryption and falls back to the original
++// plaintext string if the input is empty or not valid authenticated ciphertext.
++func TryDecrypt(value string) (string, bool) {
++	if value == "" {
++		return value, false
++	}
++	decrypted, err := AesCtrHmacDecrypt(value)
++	if err != nil {
++		return value, false
++	}
++	return decrypted, true
++}
++
++// TryDecryptBytes decrypts a whole encrypted YAML config buffer when valid.
++func TryDecryptBytes(data []byte) ([]byte, bool) {
++	trimmed := bytes.TrimSpace(data)
++	if len(trimmed) == 0 {
++		return data, false
++	}
++	decrypted, ok := TryDecrypt(string(trimmed))
++	if !ok {
++		return data, false
++	}
++	return []byte(decrypted), true
++}
++
++func tryDecryptField(dst *string) {
++	if dst == nil || *dst == "" {
++		return
++	}
++	if decrypted, ok := TryDecrypt(*dst); ok {
++		*dst = decrypted
++	}
++}
++
++// decryptProxyStringFields lazily clones mapping and decrypts matching string
++// fields (normalized with structure.DefaultKeyReplacer and case-insensitive).
++func decryptProxyStringFields(mapping map[string]any, keys ...string) map[string]any {
++	var cloned map[string]any
++	for k, v := range mapping {
++		matched := false
++		normalized := structure.DefaultKeyReplacer.Replace(k)
++		for _, target := range keys {
++			if strings.EqualFold(normalized, target) {
++				matched = true
++				break
++			}
++		}
++		if !matched {
++			continue
++		}
++		strVal, ok := v.(string)
++		if !ok {
++			continue
++		}
++		decrypted, changed := TryDecrypt(strVal)
++		if !changed {
++			continue
++		}
++		if cloned == nil {
++			cloned = make(map[string]any, len(mapping))
++			for origK, origV := range mapping {
++				cloned[origK] = origV
++			}
++		}
++		cloned[k] = decrypted
++	}
++	if cloned != nil {
++		return cloned
++	}
++	return mapping
++}
+diff --git a/adapter/neo_crypto_test.go b/adapter/neo_crypto_test.go
+new file mode 100644
+index 00000000..e19fe7e9
+--- /dev/null
++++ b/adapter/neo_crypto_test.go
+@@ -0,0 +1,76 @@
++package adapter
++
++import (
++	"crypto/aes"
++	"crypto/cipher"
++	"crypto/hmac"
++	"crypto/sha256"
++	"encoding/base64"
++	"testing"
++)
++
++func encryptNeoFieldForTest(plaintext string, nonce []byte) string {
++	block, err := aes.NewCipher(neoFieldEncKey)
++	if err != nil {
++		panic(err)
++	}
++	iv := make([]byte, aes.BlockSize)
++	copy(iv[:8], nonce[:8])
++	ct := make([]byte, len(plaintext))
++	cipher.NewCTR(block, iv).XORKeyStream(ct, []byte(plaintext))
++
++	payload := append(append([]byte{}, nonce[:8]...), ct...)
++	mac := hmac.New(sha256.New, neoFieldMacKey)
++	mac.Write(payload)
++	tag := mac.Sum(nil)[:8]
++	return base64.URLEncoding.EncodeToString(append(payload, tag...))
++}
++
++func TestAesCtrHmacDecryptAndFallback(t *testing.T) {
++	nonce := []byte{0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80}
++	secret := "node1.example.com"
++	enc := encryptNeoFieldForTest(secret, nonce)
++
++	got, ok := TryDecrypt(enc)
++	if !ok || got != secret {
++		t.Fatalf("TryDecrypt(%q) = (%q, %v), want (%q, true)", enc, got, ok, secret)
++	}
++
++	// Plaintext must pass through unchanged.
++	plain := "plain-password-123"
++	got, ok = TryDecrypt(plain)
++	if ok || got != plain {
++		t.Fatalf("TryDecrypt(plaintext) = (%q, %v), want (%q, false)", got, ok, plain)
++	}
++
++	// Tampered tag must fail authentication and fall back.
++	tampered := enc[:len(enc)-2] + "AA"
++	if _, err := AesCtrHmacDecrypt(tampered); err == nil {
++		t.Fatalf("expected authentication error on tampered ciphertext")
++	}
++}
++
++func TestDecryptProxyStringFields(t *testing.T) {
++	nonce := []byte{1, 2, 3, 4, 5, 6, 7, 8}
++	encServer := encryptNeoFieldForTest("1.2.3.4", nonce)
++	encSNI := encryptNeoFieldForTest("cdn.example.com", nonce)
++
++	orig := map[string]any{
++		"name":   "HK-01",
++		"type":   "nexo",
++		"server": encServer,
++		"SNI":    encSNI,
++		"port":   443,
++	}
++	res := decryptProxyStringFields(orig, "server", "sni")
++	if res["server"] != "1.2.3.4" {
++		t.Fatalf("server = %v, want 1.2.3.4", res["server"])
++	}
++	if res["SNI"] != "cdn.example.com" {
++		t.Fatalf("SNI = %v, want cdn.example.com", res["SNI"])
++	}
++	// Original map must not be mutated.
++	if orig["server"] != encServer {
++		t.Fatalf("original map was mutated")
++	}
++}
+diff --git a/adapter/outbound/base.go b/adapter/outbound/base.go
+index d6942ba0..842fb647 100644
+--- a/adapter/outbound/base.go
++++ b/adapter/outbound/base.go
+@@ -413,5 +413,5 @@ func NewAutoCloseProxyAdapter(adapter ProxyAdapter) ProxyAdapter {
+ 	}
+ 	// auto close ProxyAdapter
+ 	runtime.SetFinalizer(proxy, (*autoCloseProxyAdapter).Close)
+-	return proxy
++	return mtWrapAutoClose(proxy, adapter)
+ }
+diff --git a/adapter/outbound/mt_autoclose.go b/adapter/outbound/mt_autoclose.go
+new file mode 100644
+index 00000000..6a1793b6
+--- /dev/null
++++ b/adapter/outbound/mt_autoclose.go
+@@ -0,0 +1,39 @@
++// SPDX-License-Identifier: GPL-3.0-only
++package outbound
++
++import (
++	"context"
++	"runtime"
++
++	"github.com/metacubex/mihomo/component/mtidentity"
++)
++
++// Only adapters with an explicit inbound-owner capability get this wrapper.
++// Retain the original auto-close wrapper, including its finalizer, Close once,
++// and connection AddRef behavior. The listener holds this wrapper, not a raw
++// server or raw adapter, so the finalizer cannot run merely because the proxy
++// map has been replaced. Lifecycle handoff is implemented in C02-2B2.
++type mtAutoCloseOwner struct {
++	*autoCloseProxyAdapter
++	owner mtidentity.RuntimeOwner
++}
++
++func mtWrapAutoClose(p *autoCloseProxyAdapter, adapter ProxyAdapter) ProxyAdapter {
++	if owner, ok := adapter.(mtidentity.RuntimeOwner); ok {
++		return &mtAutoCloseOwner{autoCloseProxyAdapter: p, owner: owner}
++	}
++	return p
++}
++
++func (p *mtAutoCloseOwner) MTInboundBackend(ctx context.Context) (mtidentity.SocketBackend, error) {
++	backend, err := p.owner.MTInboundBackend(ctx)
++	runtime.KeepAlive(p)
++	return backend, err
++}
++
++var _ ProxyAdapter = (*mtAutoCloseOwner)(nil)
++var _ mtidentity.InboundOwner = (*mtAutoCloseOwner)(nil)
++
++func (p *mtAutoCloseOwner) MTStatePath() string { return p.owner.MTStatePath() }
++
++var _ mtidentity.RuntimeOwner = (*mtAutoCloseOwner)(nil)
+diff --git a/adapter/outbound/mt_autoclose_test.go b/adapter/outbound/mt_autoclose_test.go
+new file mode 100644
+index 00000000..8df968e4
+--- /dev/null
++++ b/adapter/outbound/mt_autoclose_test.go
+@@ -0,0 +1,56 @@
++//go:build with_gvisor && !no_tailscale
++
++// SPDX-License-Identifier: GPL-3.0-only
++package outbound
++
++import (
++	"context"
++	"errors"
++	"testing"
++
++	"github.com/metacubex/mihomo/component/mtidentity"
++)
++
++func TestJZHMTAutoCloseOwner(t *testing.T) {
++	t.Run("retains_original_owner_and_wrapper", func(t *testing.T) {
++		original, err := NewTailscale(TailscaleOption{Name: "mt-wrapper-test", Hostname: "mt-wrapper-test", StateDir: "tailscale/mt-wrapper-test", AuthKey: "synthetic-wrapper-test-marker"})
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer original.Close()
++		wrapped := NewAutoCloseProxyAdapter(original)
++		defer wrapped.Close()
++		w, ok := wrapped.(*mtAutoCloseOwner)
++		if !ok {
++			t.Fatal("owner capability lost in auto-close wrapper")
++		}
++		if w.autoCloseProxyAdapter == nil || w.ProxyAdapter != original || w.owner != original {
++			t.Fatal("original adapter ownership not preserved")
++		}
++		var owner mtidentity.InboundOwner = w
++		ctx, cancel := context.WithCancel(context.Background())
++		cancel()
++		if b, e := owner.MTInboundBackend(ctx); b != nil || !errors.Is(e, context.Canceled) || original.serverStarted {
++			t.Fatal("cancelled borrow started server")
++		}
++		if e := wrapped.Close(); e != nil {
++			t.Fatal(e)
++		}
++		if e := wrapped.Close(); e != nil {
++			t.Fatal(e)
++		}
++		if b, e := owner.MTInboundBackend(context.Background()); b != nil || !errors.Is(e, context.Canceled) {
++			t.Fatal("closed owner still usable")
++		}
++	})
++	t.Run("non_owner_keeps_official_wrapper", func(t *testing.T) {
++		wrapped := NewAutoCloseProxyAdapter(NewDirect())
++		defer wrapped.Close()
++		if _, ok := wrapped.(*autoCloseProxyAdapter); !ok {
++			t.Fatal("non-owner wrapper changed")
++		}
++		if _, ok := wrapped.(mtidentity.InboundOwner); ok {
++			t.Fatal("non-owner gained inbound capability")
++		}
++	})
++}
+diff --git a/adapter/outbound/mt_inbound_backend.go b/adapter/outbound/mt_inbound_backend.go
+new file mode 100644
+index 00000000..36b575ad
+--- /dev/null
++++ b/adapter/outbound/mt_inbound_backend.go
+@@ -0,0 +1,71 @@
++//go:build with_gvisor && !no_tailscale
++
++// SPDX-License-Identifier: GPL-3.0-only
++package outbound
++
++import (
++	"context"
++	"errors"
++
++	"github.com/metacubex/mihomo/component/mtidentity"
++)
++
++// MTInboundBackend borrows the existing official server. No new tsnet.Server
++// is created and no authentication options are copied. This is a synchronous
++// accessor scheduled by the executor readiness controller after OnRunning.
++// Forwarding uses only the returned borrowed socket capability.
++func (t *Tailscale) MTInboundBackend(ctx context.Context) (mtidentity.SocketBackend, error) {
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
++	if err := t.ctx.Err(); err != nil {
++		return nil, err
++	}
++	if err := t.start(); err != nil {
++		if t.ctx.Err() != nil {
++			return nil, t.ctx.Err()
++		}
++		if errors.Is(err, mtidentity.ErrStateBusy) {
++			return nil, err
++		}
++		// tsnet.Start and the official preference initialization are once-only.
++		// Do not retry a failed generation as if it were just waiting for login.
++		return nil, mtidentity.ErrGenerationFailed
++	}
++	if err := t.waitBackendInitialized(ctx); err != nil {
++		if ctx.Err() != nil {
++			return nil, ctx.Err()
++		}
++		if t.ctx.Err() != nil {
++			return nil, t.ctx.Err()
++		}
++		return nil, mtidentity.ErrGenerationFailed
++	}
++	if err := t.ctx.Err(); err != nil {
++		return nil, err
++	}
++	lc, err := t.server.LocalClient()
++	if err != nil {
++		return nil, err
++	}
++	status, err := lc.Status(ctx)
++	if err != nil {
++		return nil, err
++	}
++	if status == nil || status.BackendState != "Running" || len(status.TailscaleIPs) == 0 {
++		return nil, errors.New("tailscale inbound backend not ready")
++	}
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
++	if err := t.ctx.Err(); err != nil {
++		return nil, err
++	}
++	return t.server, nil
++}
++
++var _ mtidentity.InboundOwner = (*Tailscale)(nil)
++
++func (t *Tailscale) MTStatePath() string { return t.option.StateDir }
++
++var _ mtidentity.RuntimeOwner = (*Tailscale)(nil)
+diff --git a/adapter/outbound/mt_inbound_backend_test.go b/adapter/outbound/mt_inbound_backend_test.go
+new file mode 100644
+index 00000000..f7d8c4c8
+--- /dev/null
++++ b/adapter/outbound/mt_inbound_backend_test.go
+@@ -0,0 +1,42 @@
++//go:build with_gvisor && !no_tailscale
++
++// SPDX-License-Identifier: GPL-3.0-only
++package outbound
++
++import (
++	"context"
++	"errors"
++	"testing"
++)
++
++func TestJZHMTOutboundBackend(t *testing.T) {
++	const marker = "synthetic-test-marker-never-a-real-key"
++	owner, err := NewTailscale(TailscaleOption{Name: "jzh-mt-owner-test", Hostname: "jzh-mt-test", StateDir: "tailscale/jzh-mt-test", AuthKey: marker})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer owner.Close()
++	original := owner.server
++	t.Run("official_auth_storage", func(t *testing.T) {
++		if original == nil || original.AuthKey != marker || original.Hostname != "jzh-mt-test" || owner.serverStarted {
++			t.Fatal("official owner configuration changed or server started")
++		}
++	})
++	t.Run("cancelled_no_new_server", func(t *testing.T) {
++		ctx, cancel := context.WithCancel(context.Background())
++		cancel()
++		backend, err := owner.MTInboundBackend(ctx)
++		if backend != nil || !errors.Is(err, context.Canceled) || owner.server != original || owner.serverStarted {
++			t.Fatal("cancelled call started or replaced server")
++		}
++	})
++	t.Run("closed_owner_rejected", func(t *testing.T) {
++		if err := owner.Close(); err != nil {
++			t.Fatal(err)
++		}
++		backend, err := owner.MTInboundBackend(context.Background())
++		if backend != nil || !errors.Is(err, context.Canceled) || owner.serverStarted {
++			t.Fatal("closed owner accepted")
++		}
++	})
++}
+diff --git a/adapter/outbound/mt_runtime_test.go b/adapter/outbound/mt_runtime_test.go
+new file mode 100644
+index 00000000..38e22a0b
+--- /dev/null
++++ b/adapter/outbound/mt_runtime_test.go
+@@ -0,0 +1,62 @@
++//go:build with_gvisor && !no_tailscale
++
++// SPDX-License-Identifier: GPL-3.0-only
++package outbound
++
++import (
++	"context"
++	"errors"
++	"testing"
++
++	"github.com/metacubex/mihomo/component/mtidentity"
++)
++
++// Exercise classification in the real official outbound accessor with no
++// actual network. An accidental unguarded call into tsnet would fail the test.
++func TestJZHMTReadinessClassification(t *testing.T) {
++	newOwner := func(t *testing.T) *Tailscale {
++		t.Helper()
++		o, e := NewTailscale(TailscaleOption{Name: "mt-ready-test", Hostname: "mt-ready-test", StateDir: "tailscale/mt-ready-test"})
++		if e != nil {
++			t.Fatal(e)
++		}
++		o.server = nil
++		t.Cleanup(func() {
++			if e := o.Close(); e != nil {
++				t.Error(e)
++			}
++		})
++		return o
++	}
++	t.Run("busy_is_transient", func(t *testing.T) {
++		o := newOwner(t)
++		var prior mtidentity.StateLifecycle
++		if e := prior.Start(context.Background(), o.option.StateDir, func() error { return nil }); e != nil {
++			t.Fatal(e)
++		}
++		defer prior.Close(func() error { return nil })
++		b, e := o.MTInboundBackend(context.Background())
++		if b != nil || !errors.Is(e, mtidentity.ErrStateBusy) || o.serverStarted {
++			t.Fatal(e)
++		}
++	})
++	t.Run("once_start_failure_is_terminal", func(t *testing.T) {
++		o := newOwner(t)
++		_ = o.mtLifecycle.Start(context.Background(), o.option.StateDir, func() error { return errors.New("synthetic start failure") })
++		b, e := o.MTInboundBackend(context.Background())
++		if b != nil || !errors.Is(e, mtidentity.ErrGenerationFailed) {
++			t.Fatal(e)
++		}
++	})
++	t.Run("backend_init_failure_is_terminal", func(t *testing.T) {
++		o := newOwner(t)
++		if e := o.mtLifecycle.Start(context.Background(), o.option.StateDir, func() error { return nil }); e != nil {
++			t.Fatal(e)
++		}
++		o.setBackendInitialized(errors.New("synthetic backend failure"))
++		b, e := o.MTInboundBackend(context.Background())
++		if b != nil || !errors.Is(e, mtidentity.ErrGenerationFailed) {
++			t.Fatal(e)
++		}
++	})
++}
+diff --git a/adapter/outbound/mt_state_lifecycle.go b/adapter/outbound/mt_state_lifecycle.go
+new file mode 100644
+index 00000000..52676557
+--- /dev/null
++++ b/adapter/outbound/mt_state_lifecycle.go
+@@ -0,0 +1,23 @@
++//go:build with_gvisor && !no_tailscale
++
++// SPDX-License-Identifier: GPL-3.0-only
++package outbound
++
++import "github.com/metacubex/mihomo/component/mtidentity"
++
++type mtOutboundLifecycle = mtidentity.StateLifecycle
++
++// Gate the existing official start/close functions; never create another server.
++// A busy state path leaves the official sync.Once untouched. The caller can
++// retry after the previous generation closes. Genuine Start failures remain
++// sticky for the current server (upstream tsnet.Start uses sync.Once).
++func (t *Tailscale) start() error {
++	return t.mtLifecycle.Start(t.ctx, t.option.StateDir, t.mtStartOfficial)
++}
++
++func (t *Tailscale) Close() error {
++	// Cancel first so official preferences/backend watcher can exit while a
++	// concurrent Start finishes. The gate serializes actual Close with Start.
++	t.cancel()
++	return t.mtLifecycle.Close(t.mtCloseOfficial)
++}
+diff --git a/adapter/outbound/mt_state_lifecycle_test.go b/adapter/outbound/mt_state_lifecycle_test.go
+new file mode 100644
+index 00000000..03286fe5
+--- /dev/null
++++ b/adapter/outbound/mt_state_lifecycle_test.go
+@@ -0,0 +1,59 @@
++//go:build with_gvisor && !no_tailscale
++
++// SPDX-License-Identifier: GPL-3.0-only
++package outbound
++
++import (
++	"context"
++	"errors"
++	"testing"
++
++	"github.com/metacubex/mihomo/component/mtidentity"
++)
++
++// Exercise the actual outbound entry points, but never connect to a Tailnet.
++func TestJZHMTStateGuard(t *testing.T) {
++	newOwner := func(t *testing.T) *Tailscale {
++		t.Helper()
++		owner, err := NewTailscale(TailscaleOption{Name: "jzh-guard-test", Hostname: "jzh-guard-test", StateDir: "tailscale/jzh-guard-test"})
++		if err != nil {
++			t.Fatal(err)
++		}
++		// Fail closed even if a regression accidentally calls the official Start.
++		owner.server = nil
++		owner.option.StateDir = t.TempDir() // never create a lock under real user configuration
++		t.Cleanup(func() {
++			if err := owner.Close(); err != nil {
++				t.Error(err)
++			}
++		})
++		return owner
++	}
++	t.Run("occupied_state_blocks_official_start", func(t *testing.T) {
++		owner := newOwner(t)
++		var first mtidentity.StateLifecycle
++		noop := func() error { return nil }
++		if err := first.Start(context.Background(), owner.option.StateDir, noop); err != nil {
++			t.Fatal(err)
++		}
++		defer first.Close(noop)
++		if err := owner.start(); !errors.Is(err, mtidentity.ErrStateBusy) {
++			t.Fatal(err)
++		}
++		if owner.serverStarted || owner.startErr != nil {
++			t.Fatal("busy state consumed official startup")
++		}
++	})
++	t.Run("closed_outbound_cannot_start", func(t *testing.T) {
++		owner := newOwner(t)
++		if err := owner.Close(); err != nil {
++			t.Fatal(err)
++		}
++		if err := owner.start(); !errors.Is(err, mtidentity.ErrOwnerClosed) {
++			t.Fatal(err)
++		}
++		if owner.serverStarted {
++			t.Fatal("closed owner started")
++		}
++	})
++}
+diff --git a/adapter/outbound/nexo.go b/adapter/outbound/nexo.go
+new file mode 100644
+index 00000000..1ce3f854
+--- /dev/null
++++ b/adapter/outbound/nexo.go
+@@ -0,0 +1,393 @@
++package outbound
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"net"
++	"strconv"
++	"strings"
++
++	N "github.com/metacubex/mihomo/common/net"
++	"github.com/metacubex/mihomo/component/ca"
++	"github.com/metacubex/mihomo/component/ech"
++	tlsC "github.com/metacubex/mihomo/component/tls"
++	C "github.com/metacubex/mihomo/constant"
++	"github.com/metacubex/mihomo/transport/gun"
++	"github.com/metacubex/mihomo/transport/jls"
++	"github.com/metacubex/mihomo/transport/restls"
++	"github.com/metacubex/mihomo/transport/shadowsocks/core"
++	"github.com/metacubex/mihomo/transport/shadowtls"
++	"github.com/metacubex/mihomo/transport/trojan"
++	"github.com/metacubex/mihomo/transport/vmess"
++
++	"github.com/metacubex/http"
++	"github.com/metacubex/tls"
++)
++
++type Nexo struct {
++	*Base
++	option      *NexoOption
++	hexPassword [trojan.KeyLength]byte
++
++	// for gun mux
++	gunClient *gun.Client
++
++	echConfig       *ech.Config
++	shadowTLSConfig *shadowtls.Config
++	restlsConfig    *restls.Config
++	jlsConfig       *jls.Config
++	realityConfig   *tlsC.RealityConfig
++
++	ssCipher core.Cipher
++}
++
++type NexoOption struct {
++	BasicOption
++	Name              string           `proxy:"name"`
++	Server            string           `proxy:"server"`
++	Port              int              `proxy:"port"`
++	Password          string           `proxy:"password"`
++	ALPN              []string         `proxy:"alpn,omitempty"`
++	SNI               string           `proxy:"sni,omitempty"`
++	SkipCertVerify    bool             `proxy:"skip-cert-verify,omitempty"`
++	NameCertVerify    string           `proxy:"name-cert-verify,omitempty"`
++	Fingerprint       string           `proxy:"fingerprint,omitempty"`
++	Certificate       string           `proxy:"certificate,omitempty"`
++	PrivateKey        string           `proxy:"private-key,omitempty"`
++	UDP               bool             `proxy:"udp,omitempty"`
++	Network           string           `proxy:"network,omitempty"`
++	ECHOpts           ECHOptions       `proxy:"ech-opts,omitempty"`
++	ShadowTLSOpts     ShadowTLSOptions `proxy:"shadow-tls-opts,omitempty"`
++	RestlsOpts        RestlsOptions    `proxy:"restls-opts,omitempty"`
++	JLSOpts           JLSOptions       `proxy:"jls-opts,omitempty"`
++	RealityOpts       RealityOptions   `proxy:"reality-opts,omitempty"`
++	GrpcOpts          GrpcOptions      `proxy:"grpc-opts,omitempty"`
++	WSOpts            WSOptions        `proxy:"ws-opts,omitempty"`
++	SSOpts            NexoSSOption     `proxy:"ss-opts,omitempty"`
++	ClientFingerprint string           `proxy:"client-fingerprint,omitempty"`
++}
++
++type NexoSSOption struct {
++	Enabled  bool   `proxy:"enabled,omitempty"`
++	Method   string `proxy:"method,omitempty"`
++	Password string `proxy:"password,omitempty"`
++}
++
++func (n *Nexo) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.Metadata) (_ net.Conn, err error) {
++	switch n.option.Network {
++	case "ws":
++		host, port, _ := net.SplitHostPort(n.addr)
++
++		wsOpts := &vmess.WebsocketConfig{
++			Host:                     host,
++			Port:                     port,
++			Path:                     n.option.WSOpts.Path,
++			MaxEarlyData:             n.option.WSOpts.MaxEarlyData,
++			EarlyDataHeaderName:      n.option.WSOpts.EarlyDataHeaderName,
++			V2rayHttpUpgrade:         n.option.WSOpts.V2rayHttpUpgrade,
++			V2rayHttpUpgradeFastOpen: n.option.WSOpts.V2rayHttpUpgradeFastOpen,
++			ClientFingerprint:        n.option.ClientFingerprint,
++			ECHConfig:                n.echConfig,
++			Headers:                  http.Header{},
++		}
++
++		if n.option.SNI != "" {
++			wsOpts.Host = n.option.SNI
++		}
++
++		if len(n.option.WSOpts.Headers) != 0 {
++			for key, value := range n.option.WSOpts.Headers {
++				wsOpts.Headers.Add(key, value)
++			}
++		}
++
++		alpn := trojan.DefaultWebsocketALPN
++		if n.option.ALPN != nil {
++			alpn = n.option.ALPN
++		}
++
++		if n.shadowTLSConfig != nil || n.restlsConfig != nil || n.jlsConfig != nil {
++			c, err = vmess.StreamTLSConn(ctx, c, &vmess.TLSConfig{
++				Host:              n.option.SNI,
++				SkipCertVerify:    n.option.SkipCertVerify,
++				NameCertVerify:    n.option.NameCertVerify,
++				FingerPrint:       n.option.Fingerprint,
++				Certificate:       n.option.Certificate,
++				PrivateKey:        n.option.PrivateKey,
++				ClientFingerprint: n.option.ClientFingerprint,
++				NextProtos:        []string{"http/1.1"},
++				ShadowTLS:         n.shadowTLSConfig,
++				Restls:            n.restlsConfig,
++				JLS:               n.jlsConfig,
++			})
++			if err != nil {
++				return nil, err
++			}
++		} else {
++			wsOpts.TLS = true
++			wsOpts.TLSConfig, err = ca.GetTLSConfig(ca.Option{
++				TLSConfig: &tls.Config{
++					NextProtos:         alpn,
++					MinVersion:         tls.VersionTLS12,
++					InsecureSkipVerify: n.option.SkipCertVerify,
++					ServerName:         n.option.SNI,
++				},
++				Fingerprint:    n.option.Fingerprint,
++				NameCertVerify: n.option.NameCertVerify,
++				Certificate:    n.option.Certificate,
++				PrivateKey:     n.option.PrivateKey,
++			})
++			if err != nil {
++				return nil, err
++			}
++		}
++
++		c, err = vmess.StreamWebsocketConn(ctx, c, wsOpts)
++	case "grpc":
++		break // already handled in dialContext
++	default:
++		alpn := trojan.DefaultALPN
++		if n.option.ALPN != nil {
++			alpn = n.option.ALPN
++		}
++		tlsConfig := &vmess.TLSConfig{
++			Host:              n.option.SNI,
++			SkipCertVerify:    n.option.SkipCertVerify,
++			NameCertVerify:    n.option.NameCertVerify,
++			FingerPrint:       n.option.Fingerprint,
++			Certificate:       n.option.Certificate,
++			PrivateKey:        n.option.PrivateKey,
++			ClientFingerprint: n.option.ClientFingerprint,
++			NextProtos:        alpn,
++			ECH:               n.echConfig,
++			ShadowTLS:         n.shadowTLSConfig,
++			Restls:            n.restlsConfig,
++			JLS:               n.jlsConfig,
++			Reality:           n.realityConfig,
++		}
++		if metadata != nil && metadata.NetWork == C.TCP &&
++			n.echConfig == nil && n.realityConfig == nil &&
++			n.shadowTLSConfig == nil && n.restlsConfig == nil && n.jlsConfig == nil {
++			tlsConfig.Rand = &nexoTLSRandom{}
++		}
++		c, err = vmess.StreamTLSConn(ctx, c, tlsConfig)
++	}
++	if err != nil {
++		return nil, err
++	}
++
++	return n.streamConnContext(ctx, c, metadata)
++}
++
++func (n *Nexo) streamConnContext(ctx context.Context, c net.Conn, metadata *C.Metadata) (_ net.Conn, err error) {
++	if n.ssCipher != nil {
++		c = n.ssCipher.StreamConn(c)
++	}
++
++	if ctx.Done() != nil {
++		done := N.SetupContextForConn(ctx, c)
++		defer done(&err)
++	}
++	command := trojan.CommandTCP
++	if metadata.NetWork == C.UDP {
++		command = trojan.CommandUDP
++	}
++	err = trojan.WriteHeader(c, n.hexPassword, command, serializesSocksAddr(metadata))
++	return c, err
++}
++
++func (n *Nexo) dialContext(ctx context.Context) (c net.Conn, err error) {
++	switch n.option.Network {
++	case "grpc": // gun transport
++		return n.gunClient.Dial()
++	default:
++	}
++	return n.dialer.DialContext(ctx, "tcp", n.addr)
++}
++
++// DialContext implements C.ProxyAdapter
++func (n *Nexo) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {
++	c, err := n.dialContext(ctx)
++	if err != nil {
++		return nil, fmt.Errorf("%s connect error: %w", n.addr, err)
++	}
++	defer func(c net.Conn) {
++		safeConnClose(c, err)
++	}(c)
++
++	c, err = n.StreamConnContext(ctx, c, metadata)
++	if err != nil {
++		return nil, fmt.Errorf("%s connect error: %w", n.addr, err)
++	}
++
++	return NewConn(c, n), err
++}
++
++// ListenPacketContext implements C.ProxyAdapter
++func (n *Nexo) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (_ C.PacketConn, err error) {
++	if err = n.ResolveUDP(ctx, metadata); err != nil {
++		return nil, err
++	}
++
++	c, err := n.dialContext(ctx)
++	if err != nil {
++		return nil, fmt.Errorf("%s connect error: %w", n.addr, err)
++	}
++	defer func(c net.Conn) {
++		safeConnClose(c, err)
++	}(c)
++
++	c, err = n.StreamConnContext(ctx, c, metadata)
++	if err != nil {
++		return nil, fmt.Errorf("%s connect error: %w", n.addr, err)
++	}
++
++	pc := trojan.NewPacketConn(c)
++	return NewPacketConn(pc, n), err
++}
++
++// SupportUOT implements C.ProxyAdapter
++func (n *Nexo) SupportUOT() bool {
++	return true
++}
++
++// ProxyInfo implements C.ProxyAdapter
++func (n *Nexo) ProxyInfo() C.ProxyInfo {
++	info := n.Base.ProxyInfo()
++	info.DialerProxy = n.option.DialerProxy
++	return info
++}
++
++// Close implements C.ProxyAdapter
++func (n *Nexo) Close() error {
++	var errs []error
++	if n.gunClient != nil {
++		if err := n.gunClient.Close(); err != nil {
++			errs = append(errs, err)
++		}
++	}
++	return errors.Join(errs...)
++}
++
++func NewNexo(option NexoOption) (*Nexo, error) {
++	addr := net.JoinHostPort(option.Server, strconv.Itoa(option.Port))
++
++	if option.SNI == "" {
++		option.SNI = option.Server
++	}
++
++	n := &Nexo{
++		Base: NewBase(BaseOption{
++			Name:         option.Name,
++			Addr:         addr,
++			Type:         C.Nexo,
++			ProviderName: option.ProviderName,
++			UDP:          option.UDP,
++			TFO:          option.TFO,
++			MPTCP:        option.MPTCP,
++			Interface:    option.Interface,
++			RoutingMark:  option.RoutingMark,
++			Prefer:       option.IPVersion,
++		}),
++		option:      &option,
++		hexPassword: trojan.Key(option.Password),
++	}
++	n.dialer = option.NewDialer(n.DialOptions())
++
++	var err error
++	n.echConfig, err = option.ECHOpts.Parse()
++	if err != nil {
++		return nil, err
++	}
++	n.shadowTLSConfig, err = option.ShadowTLSOpts.Parse()
++	if err != nil {
++		return nil, err
++	}
++	n.restlsConfig, err = option.RestlsOpts.Parse(option.SNI, option.ClientFingerprint)
++	if err != nil {
++		return nil, err
++	}
++	n.jlsConfig, err = option.JLSOpts.Parse()
++	if err != nil {
++		return nil, err
++	}
++	n.realityConfig, err = option.RealityOpts.Parse()
++	if err != nil {
++		return nil, err
++	}
++	securityModes := make([]string, 0, 4)
++	if n.shadowTLSConfig != nil {
++		securityModes = append(securityModes, "ShadowTLS")
++	}
++	if n.restlsConfig != nil {
++		securityModes = append(securityModes, "Restls")
++	}
++	if n.jlsConfig != nil {
++		securityModes = append(securityModes, "JLS")
++	}
++	if n.realityConfig != nil {
++		securityModes = append(securityModes, "REALITY")
++	}
++	if len(securityModes) > 1 {
++		return nil, errors.New("security modes are mutually exclusive: " + strings.Join(securityModes, ", "))
++	}
++
++	if option.SSOpts.Enabled {
++		if option.SSOpts.Password == "" {
++			return nil, errors.New("empty password")
++		}
++		if option.SSOpts.Method == "" {
++			option.SSOpts.Method = "AES-128-GCM"
++		}
++		ciph, err := core.PickCipher(option.SSOpts.Method, nil, option.SSOpts.Password)
++		if err != nil {
++			return nil, err
++		}
++		n.ssCipher = ciph
++	}
++
++	if option.Network == "grpc" {
++		dialFn := func(ctx context.Context, network, addr string) (net.Conn, error) {
++			c, err := n.dialer.DialContext(ctx, "tcp", n.addr)
++			if err != nil {
++				return nil, fmt.Errorf("%s connect error: %s", n.addr, err.Error())
++			}
++			return c, nil
++		}
++
++		tlsConfig := &vmess.TLSConfig{
++			Host:              option.SNI,
++			SkipCertVerify:    option.SkipCertVerify,
++			NameCertVerify:    option.NameCertVerify,
++			FingerPrint:       option.Fingerprint,
++			Certificate:       option.Certificate,
++			PrivateKey:        option.PrivateKey,
++			ClientFingerprint: option.ClientFingerprint,
++			NextProtos:        []string{"h2"},
++			ECH:               n.echConfig,
++			ShadowTLS:         n.shadowTLSConfig,
++			Restls:            n.restlsConfig,
++			JLS:               n.jlsConfig,
++			Reality:           n.realityConfig,
++		}
++
++		gunConfig := &gun.Config{
++			ServiceName:  option.GrpcOpts.GrpcServiceName,
++			UserAgent:    option.GrpcOpts.GrpcUserAgent,
++			Host:         option.SNI,
++			PingInterval: option.GrpcOpts.PingInterval,
++		}
++
++		n.gunClient = gun.NewClient(
++			func() *gun.Transport {
++				return gun.NewTransport(dialFn, tlsConfig, gunConfig)
++			},
++			option.GrpcOpts.MaxConnections,
++			option.GrpcOpts.MinStreams,
++			option.GrpcOpts.MaxStreams,
++		)
++	}
++
++	return n, nil
++}
+diff --git a/adapter/outbound/nexo_marker.go b/adapter/outbound/nexo_marker.go
+new file mode 100644
+index 00000000..de285100
+--- /dev/null
++++ b/adapter/outbound/nexo_marker.go
+@@ -0,0 +1,74 @@
++package outbound
++
++import (
++	"crypto/hmac"
++	"crypto/rand"
++	"crypto/sha256"
++	"encoding/hex"
++	"errors"
++	"hash"
++	"io"
++	"sync"
++	"sync/atomic"
++)
++
++const (
++	nexoMarkerKeyHex = "8a735b65c1cfd4e76fdb818748bc0a01a8838a56d22c809acf0c3f79dfcf12ae"
++	nexoMarkerPrefix = "nexo-ch-random-v1:"
++	nexoRandomSize   = 32
++	nexoNonceSize    = 16
++	nexoTagSize      = 16
++)
++
++type nexoMAC struct {
++	mac hash.Hash
++	buf [len(nexoMarkerPrefix) + nexoNonceSize]byte
++	sum [sha256.Size]byte
++}
++
++var nexoMACPool = sync.Pool{
++	New: func() any {
++		key, err := hex.DecodeString(nexoMarkerKeyHex)
++		if err != nil || len(key) != sha256.Size {
++			panic("invalid built-in Nexo marker key")
++		}
++		m := &nexoMAC{
++			mac: hmac.New(sha256.New, key),
++		}
++		copy(m.buf[:], nexoMarkerPrefix)
++		return m
++	},
++}
++
++// nexoTLSRandom intercepts the first 32-byte read from tls.Config.Rand (the
++// TLS ClientHello.Random) and writes:
++//
++//	p[0:16]  = 16-byte CSPRNG nonce
++//	p[16:32] = HMAC-SHA256(markerKey, "nexo-ch-random-v1:" || p[0:16])[0:16]
++//
++// All subsequent reads delegate directly to crypto/rand.Reader.
++type nexoTLSRandom struct {
++	used atomic.Bool
++}
++
++func (r *nexoTLSRandom) Read(p []byte) (int, error) {
++	if r.used.Load() || !r.used.CompareAndSwap(false, true) {
++		return rand.Reader.Read(p)
++	}
++	if len(p) != nexoRandomSize {
++		return 0, errors.New("unexpected TLS ClientHello random length")
++	}
++	if _, err := io.ReadFull(rand.Reader, p[:nexoNonceSize]); err != nil {
++		return 0, err
++	}
++
++	m := nexoMACPool.Get().(*nexoMAC)
++	m.mac.Reset()
++	copy(m.buf[len(nexoMarkerPrefix):], p[:nexoNonceSize])
++	_, _ = m.mac.Write(m.buf[:])
++	sum := m.mac.Sum(m.sum[:0])
++	copy(p[nexoNonceSize:], sum[:nexoTagSize])
++	nexoMACPool.Put(m)
++
++	return nexoRandomSize, nil
++}
+diff --git a/adapter/outbound/nexo_marker_test.go b/adapter/outbound/nexo_marker_test.go
+new file mode 100644
+index 00000000..46dbbbd3
+--- /dev/null
++++ b/adapter/outbound/nexo_marker_test.go
+@@ -0,0 +1,63 @@
++package outbound
++
++import (
++	"bytes"
++	"crypto/hmac"
++	"crypto/sha256"
++	"encoding/hex"
++	"testing"
++)
++
++func TestNexoTLSRandomFirstReadAndPassthrough(t *testing.T) {
++	r := &nexoTLSRandom{}
++
++	var chRandom [32]byte
++	n, err := r.Read(chRandom[:])
++	if err != nil {
++		t.Fatalf("first Read failed: %v", err)
++	}
++	if n != 32 {
++		t.Fatalf("expected 32 bytes, got %d", n)
++	}
++
++	key, err := hex.DecodeString(nexoMarkerKeyHex)
++	if err != nil {
++		t.Fatalf("decode key: %v", err)
++	}
++	mac := hmac.New(sha256.New, key)
++	mac.Write([]byte(nexoMarkerPrefix))
++	mac.Write(chRandom[:16])
++	expected := mac.Sum(nil)[:16]
++
++	if !bytes.Equal(chRandom[16:], expected) {
++		t.Fatalf("marker mismatch: got %x want %x", chRandom[16:], expected)
++	}
++
++	// Subsequent reads must fall through to crypto/rand (even for non-32-byte slices
++	// and without embedding the marker again).
++	var next [32]byte
++	n, err = r.Read(next[:])
++	if err != nil || n != 32 {
++		t.Fatalf("second Read failed: n=%d err=%v", n, err)
++	}
++	mac.Reset()
++	mac.Write([]byte(nexoMarkerPrefix))
++	mac.Write(next[:16])
++	if bytes.Equal(next[16:], mac.Sum(nil)[:16]) {
++		t.Fatalf("second Read unexpectedly embedded marker")
++	}
++
++	var small [12]byte
++	n, err = r.Read(small[:])
++	if err != nil || n != 12 {
++		t.Fatalf("subsequent non-32 Read failed: n=%d err=%v", n, err)
++	}
++}
++
++func TestNexoTLSRandomRejectsWrongFirstLength(t *testing.T) {
++	r := &nexoTLSRandom{}
++	buf := make([]byte, 16)
++	if _, err := r.Read(buf); err == nil {
++		t.Fatalf("expected error for non-32-byte first Read")
++	}
++}
+diff --git a/adapter/outbound/tailscale.go b/adapter/outbound/tailscale.go
+index 2d487da5..1530c298 100644
+--- a/adapter/outbound/tailscale.go
++++ b/adapter/outbound/tailscale.go
+@@ -41,6 +41,7 @@ type Tailscale struct {
+ 	cancel      context.CancelFunc
+ 	startOnce   sync.Once
+ 	startErr    error
++	mtLifecycle mtOutboundLifecycle
+ 
+ 	backendInitOnce sync.Once
+ 	backendInitCh   chan struct{}
+@@ -183,7 +184,7 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+ 	return outbound, nil
+ }
+ 
+-func (t *Tailscale) start() error {
++func (t *Tailscale) mtStartOfficial() error {
+ 	t.startOnce.Do(func() {
+ 		if err := t.server.Start(); err != nil {
+ 			t.startErr = err
+@@ -464,7 +465,7 @@ func (t *Tailscale) IsL3Protocol(metadata *C.Metadata) bool {
+ 	return true
+ }
+ 
+-func (t *Tailscale) Close() error {
++func (t *Tailscale) mtCloseOfficial() error {
+ 	t.cancel()
+ 	if t.unregisterDNSResolver != nil {
+ 		t.unregisterDNSResolver()
+diff --git a/adapter/parser.go b/adapter/parser.go
+index 68bccdbf..4652e1a7 100644
+--- a/adapter/parser.go
++++ b/adapter/parser.go
+@@ -9,6 +9,7 @@ import (
+ )
+ 
+ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error) {
++	mapping = decryptProxyStringFields(mapping, "server", "sni")
+ 	decoder := structure.NewDecoder(structure.Option{TagName: "proxy", WeaklyTypedInput: true, KeyReplacer: structure.DefaultKeyReplacer})
+ 	proxyType, existType := mapping["type"].(string)
+ 	if !existType {
+@@ -33,6 +34,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&ssOption.Password)
+ 		proxy, err = outbound.NewShadowSocks(*ssOption)
+ 	case "ssr":
+ 		ssrOption := &outbound.ShadowSocksROption{BasicOption: basicOption}
+@@ -40,6 +42,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&ssrOption.Password)
+ 		proxy, err = outbound.NewShadowSocksR(*ssrOption)
+ 	case "socks5":
+ 		socksOption := &outbound.Socks5Option{BasicOption: basicOption}
+@@ -47,6 +50,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&socksOption.Password)
+ 		proxy, err = outbound.NewSocks5(*socksOption)
+ 	case "http":
+ 		httpOption := &outbound.HttpOption{BasicOption: basicOption}
+@@ -54,6 +58,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&httpOption.Password)
+ 		proxy, err = outbound.NewHttp(*httpOption)
+ 	case "vmess":
+ 		vmessOption := &outbound.VmessOption{BasicOption: basicOption}
+@@ -61,6 +66,8 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&vmessOption.UUID)
++		tryDecryptField(&vmessOption.ServerName)
+ 		proxy, err = outbound.NewVmess(*vmessOption)
+ 	case "vless":
+ 		vlessOption := &outbound.VlessOption{BasicOption: basicOption}
+@@ -68,6 +75,8 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&vlessOption.UUID)
++		tryDecryptField(&vlessOption.ServerName)
+ 		proxy, err = outbound.NewVless(*vlessOption)
+ 	case "snell":
+ 		snellOption := &outbound.SnellOption{BasicOption: basicOption}
+@@ -75,6 +84,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&snellOption.Psk)
+ 		proxy, err = outbound.NewSnell(*snellOption)
+ 	case "trojan":
+ 		trojanOption := &outbound.TrojanOption{BasicOption: basicOption}
+@@ -82,13 +92,26 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&trojanOption.Password)
++		tryDecryptField(&trojanOption.SSOpts.Password)
+ 		proxy, err = outbound.NewTrojan(*trojanOption)
++	case "nexo":
++		nexoOption := &outbound.NexoOption{BasicOption: basicOption}
++		err = decoder.Decode(mapping, nexoOption)
++		if err != nil {
++			break
++		}
++		tryDecryptField(&nexoOption.Password)
++		tryDecryptField(&nexoOption.SSOpts.Password)
++		proxy, err = outbound.NewNexo(*nexoOption)
+ 	case "hysteria":
+ 		hyOption := &outbound.HysteriaOption{BasicOption: basicOption}
+ 		err = decoder.Decode(mapping, hyOption)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&hyOption.AuthString)
++		tryDecryptField(&hyOption.Auth)
+ 		proxy, err = outbound.NewHysteria(*hyOption)
+ 	case "hysteria2":
+ 		hyOption := &outbound.Hysteria2Option{BasicOption: basicOption}
+@@ -96,6 +119,8 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&hyOption.Password)
++		tryDecryptField(&hyOption.ObfsPassword)
+ 		proxy, err = outbound.NewHysteria2(*hyOption)
+ 	case "wireguard":
+ 		wgOption := &outbound.WireGuardOption{BasicOption: basicOption}
+@@ -103,6 +128,12 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&wgOption.PrivateKey)
++		tryDecryptField(&wgOption.PreSharedKey)
++		for i := range wgOption.Peers {
++			tryDecryptField(&wgOption.Peers[i].Server)
++			tryDecryptField(&wgOption.Peers[i].PreSharedKey)
++		}
+ 		proxy, err = outbound.NewWireGuard(*wgOption)
+ 	case "tuic":
+ 		tuicOption := &outbound.TuicOption{BasicOption: basicOption}
+@@ -110,6 +141,9 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&tuicOption.UUID)
++		tryDecryptField(&tuicOption.Password)
++		tryDecryptField(&tuicOption.Token)
+ 		proxy, err = outbound.NewTuic(*tuicOption)
+ 	case "shadowquic":
+ 		shadowQuicOption := &outbound.ShadowQuicOption{BasicOption: basicOption}
+@@ -117,6 +151,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&shadowQuicOption.Password)
+ 		proxy, err = outbound.NewShadowQuic(*shadowQuicOption)
+ 	case "gost-relay":
+ 		relayOption := &outbound.GostRelayOption{BasicOption: basicOption}
+@@ -159,6 +194,8 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&sshOption.Password)
++		tryDecryptField(&sshOption.PrivateKeyPassphrase)
+ 		proxy, err = outbound.NewSsh(*sshOption)
+ 	case "mieru":
+ 		mieruOption := &outbound.MieruOption{BasicOption: basicOption}
+@@ -166,6 +203,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&mieruOption.Password)
+ 		proxy, err = outbound.NewMieru(*mieruOption)
+ 	case "anytls":
+ 		anytlsOption := &outbound.AnyTLSOption{BasicOption: basicOption}
+@@ -173,6 +211,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&anytlsOption.Password)
+ 		proxy, err = outbound.NewAnyTLS(*anytlsOption)
+ 	case "sudoku":
+ 		sudokuOption := &outbound.SudokuOption{BasicOption: basicOption}
+@@ -180,6 +219,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&sudokuOption.Key)
+ 		proxy, err = outbound.NewSudoku(*sudokuOption)
+ 	case "masque":
+ 		masqueOption := &outbound.MasqueOption{BasicOption: basicOption}
+@@ -187,6 +227,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&masqueOption.PrivateKey)
+ 		proxy, err = outbound.NewMasque(*masqueOption)
+ 	case "trusttunnel":
+ 		trustTunnelOption := &outbound.TrustTunnelOption{BasicOption: basicOption}
+@@ -194,6 +235,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&trustTunnelOption.Password)
+ 		proxy, err = outbound.NewTrustTunnel(*trustTunnelOption)
+ 	case "openvpn":
+ 		openVPNOption := &outbound.OpenVPNOption{BasicOption: basicOption}
+diff --git a/adapter/provider/override_expr.go b/adapter/provider/override_expr.go
+index addaafa4..c34faadc 100644
+--- a/adapter/provider/override_expr.go
++++ b/adapter/provider/override_expr.go
+@@ -1078,7 +1078,7 @@ func (p *overrideExprParser) match(kind overrideTokenKind) bool {
+ func (p *overrideExprParser) expect(kind overrideTokenKind, message string) (overrideToken, error) {
+ 	token := p.next()
+ 	if token.kind != kind {
+-		return overrideToken{}, p.errorf(token, message)
++		return overrideToken{}, p.errorf(token, "%s", message)
+ 	}
+ 	return token, nil
+ }
+diff --git a/candidate.mod b/candidate.mod
+new file mode 100644
+index 00000000..d5c39afe
+--- /dev/null
++++ b/candidate.mod
+@@ -0,0 +1,150 @@
++module github.com/metacubex/mihomo
++
++go 1.26.0
++
++require (
++	github.com/bahlo/generic-list-go v0.2.0
++	github.com/coreos/go-iptables v0.8.0
++	github.com/dlclark/regexp2 v1.12.0
++	github.com/easytier/easytier/easytier-go v0.0.0-20261111015056-2abb1676b475
++	github.com/enfein/mieru/v3 v3.40.0
++	github.com/gobwas/ws v1.6.0
++	github.com/gofrs/uuid/v5 v5.4.0
++	github.com/golang/snappy v1.0.0
++	github.com/metacubex/age v0.0.0-20260603010618-28d156b4ea78
++	github.com/metacubex/amneziawg-go v0.0.0-20260908071407-0c1c6f40ecd7
++	github.com/metacubex/bart v0.29.0
++	github.com/metacubex/bbolt v0.0.0-20260706163408-d4ec34ad7c48
++	github.com/metacubex/blake3 v0.1.0
++	github.com/metacubex/chacha v0.1.5
++	github.com/metacubex/chi v0.1.1
++	github.com/metacubex/connect-ip-go v0.0.0-20260727083417-67ccdb0cf771
++	github.com/metacubex/cpu v0.1.2
++	github.com/metacubex/edwards25519 v1.2.0
++	github.com/metacubex/fswatch v0.1.1
++	github.com/metacubex/gopacket v1.1.20-0.20230608035415-7e2f98a3e759
++	github.com/metacubex/http v0.1.8
++	github.com/metacubex/jls-quic-go v0.0.0-20260727080412-732f2fc9a34d
++	github.com/metacubex/jls-tls v0.0.0-20260723084315-67adc0e2f796
++	github.com/metacubex/kcp-go v0.0.0-20260105040817-550693377604
++	github.com/metacubex/mhurl v0.1.0
++	github.com/metacubex/mipstack v0.0.0-20261019124225-9a80a07eaeb9
++	github.com/metacubex/mlkem v0.1.0
++	github.com/metacubex/quic-go v0.61.1-0.20260727080200-2548683b76f4
++	github.com/metacubex/randv2 v0.2.0
++	github.com/metacubex/restls-client-go v0.1.9
++	github.com/metacubex/sevenzip v1.6.4
++	github.com/metacubex/sing v0.5.9
++	github.com/metacubex/sing-mux v0.3.12
++	github.com/metacubex/sing-quic v0.0.0-20260904234848-1c242664697a
++	github.com/metacubex/sing-shadowsocks v0.2.14
++	github.com/metacubex/sing-shadowsocks2 v0.2.8
++	github.com/metacubex/sing-tun v0.4.30
++	github.com/metacubex/sing-vmess v0.2.5
++	github.com/metacubex/sing-wireguard v0.0.0-20261002050126-e5fa1a607406
++	github.com/metacubex/smux v0.0.0-20260105030934-d0c8756d3141
++	github.com/metacubex/ssh v0.1.0
++	github.com/metacubex/tailscale v0.0.0-20260821153257-ff0ecd818181
++	github.com/metacubex/tfo-go v0.0.0-20261026151606-08d83ec08c84
++	github.com/metacubex/tls v0.1.9
++	github.com/metacubex/utls v1.9.0-alpha.1
++	github.com/metacubex/wireguard-go v0.0.0-20250820062549-a6cecdd7f57f
++	github.com/metacubex/zerotier-go v0.0.0-20260813124750-13fa6f45da5f
++	github.com/mroth/weightedrand/v2 v2.1.0
++	github.com/openacid/low v0.1.21
++	github.com/rasky/go-lzo v0.0.0-20200203143853-96a758eda86e
++	github.com/samber/lo v1.53.0
++	github.com/sirupsen/logrus v1.9.4
++	github.com/stretchr/testify v1.12.1
++	github.com/vmihailenco/msgpack/v5 v5.4.1
++	github.com/yosida95/uritemplate/v3 v3.0.2
++	gitlab.com/go-extension/aes-ccm v0.0.0-20230221065045-e58665ef23c7
++	go.uber.org/automaxprocs v1.6.0
++	go.yaml.in/yaml/v3 v3.0.5
++	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb
++)
++
++// lastest version compatible with golang1.20
++require (
++	github.com/insomniacslk/dhcp v0.0.0-20260719225207-c76316d4aa82
++	github.com/klauspost/compress v1.20.2
++	github.com/mdlayher/netlink v1.7.2
++	github.com/miekg/dns v1.1.63
++	github.com/oschwald/maxminddb-golang v1.12.0
++	golang.org/x/crypto v0.60.0
++	golang.org/x/exp v0.0.0-20240904232852-e7e105dedf7e
++	golang.org/x/net v0.64.0
++	golang.org/x/sync v0.25.0
++	golang.org/x/sys v0.50.0
++	google.golang.org/protobuf v1.34.2
++)
++
++require (
++	github.com/RyuaNerin/go-krypto v1.3.0 // indirect
++	github.com/Yawning/aez v0.0.0-20211027044916-e49e68abd344 // indirect
++	github.com/ajg/form v1.7.1 // indirect
++	github.com/akutz/memconn v0.1.0 // indirect
++	github.com/andybalholm/brotli v1.2.7 // indirect
++	github.com/bodgit/plumbing v1.3.0 // indirect
++	github.com/bodgit/windows v1.0.1 // indirect
++	github.com/coder/websocket v1.8.12 // indirect
++	github.com/dunglas/httpsfv v1.0.2 // indirect
++	github.com/ericlagergren/aegis v0.0.0-20250325060835-cd0defd64358 // indirect
++	github.com/ericlagergren/polyval v0.0.0-20220411101811-e25bc10ba391 // indirect
++	github.com/ericlagergren/siv v0.0.0-20220507050439-0b757b3aa5f1 // indirect
++	github.com/ericlagergren/subtle v0.0.0-20220507045147-890d697da010 // indirect
++	github.com/fsnotify/fsnotify v1.9.0 // indirect
++	github.com/fxamacker/cbor/v2 v2.9.0 // indirect
++	github.com/gaukas/godicttls v0.0.4 // indirect
++	github.com/go-ole/go-ole v1.3.0 // indirect
++	github.com/gobwas/httphead v0.1.0 // indirect
++	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 // indirect
++	github.com/google/btree v1.1.3 // indirect
++	github.com/google/go-cmp v0.6.0 // indirect
++	github.com/google/pprof v0.0.0-20240727154555-813a5fbdbec8 // indirect
++	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
++	github.com/josharian/native v1.1.0 // indirect
++	github.com/jsimonetti/rtnetlink v1.4.0 // indirect
++	github.com/klauspost/cpuid/v2 v2.2.6 // indirect
++	github.com/klauspost/reedsolomon v1.12.3 // indirect
++	github.com/mdlayher/socket v0.5.1 // indirect
++	github.com/metacubex/ascon v0.1.0 // indirect
++	github.com/metacubex/gvisor v0.0.0-20260922041103-e2cbcd6e7400 // indirect
++	github.com/metacubex/hkdf v0.1.0 // indirect
++	github.com/metacubex/hpke v0.1.0 // indirect
++	github.com/metacubex/jsonv2 v0.0.0-20260721082349-16b4998c8f89 // indirect
++	github.com/metacubex/nftables v0.0.0-20260426003805-208c2c1ba2cb // indirect
++	github.com/metacubex/qpack v0.6.0 // indirect
++	github.com/metacubex/tailscale-wireguard-go v0.0.0-20260725073821-e61ab99cede2 // indirect
++	github.com/metacubex/wazero v0.0.0-20261211153333-8380624ed325 // indirect
++	github.com/metacubex/yamux v0.0.0-20250918083631-dd5f17c0be49 // indirect
++	github.com/mitchellh/go-ps v1.0.0 // indirect
++	github.com/oasisprotocol/deoxysii v0.0.0-20220228165953-2091330c22b7 // indirect
++	github.com/pierrec/lz4/v4 v4.1.27 // indirect
++	github.com/pires/go-proxyproto v0.8.0 // indirect
++	github.com/safchain/ethtool v0.3.0 // indirect
++	github.com/sagernet/netlink v0.0.0-20240612041022-b9a21c07ac6a // indirect
++	github.com/sina-ghaderi/poly1305 v0.0.0-20220724002748-c5926b03988b // indirect
++	github.com/sina-ghaderi/rabaead v0.0.0-20220730151906-ab6e06b96e8c // indirect
++	github.com/sina-ghaderi/rabbitio v0.0.0-20220730151941-9ce26f4f872e // indirect
++	github.com/stangelandcl/ppmd v0.1.1 // indirect
++	github.com/tailscale/certstore v0.1.1-0.20260409135935-3638fb84b77d // indirect
++	github.com/tailscale/go-winio v0.0.0-20231025203758-c4f33415bf55 // indirect
++	github.com/tailscale/hujson v0.0.0-20221223112325-20486734a56a // indirect
++	github.com/tailscale/peercred v0.0.0-20250107143737-35a0c7bd7edc // indirect
++	github.com/u-root/uio v0.0.0-20230220225925-ffce2a382923 // indirect
++	github.com/ulikunitz/xz v0.5.15 // indirect
++	github.com/vishvananda/netns v0.0.5 // indirect
++	github.com/vmihailenco/tagparser/v2 v2.0.0 // indirect
++	github.com/x448/float16 v0.8.4 // indirect
++	gitlab.com/yawning/bsaes.git v0.0.0-20190805113838-0a714cd429ec // indirect
++	go4.org/mem v0.0.0-20240501181205-ae6ca9944745 // indirect
++	golang.org/x/mod v0.42.0 // indirect
++	golang.org/x/term v0.48.0 // indirect
++	golang.org/x/text v0.44.0 // indirect
++	golang.org/x/time v0.10.0 // indirect
++	golang.org/x/tools v0.52.0 // indirect
++)
++
++// for https://github.com/golang/protobuf/issues/1704
++replace google.golang.org/protobuf => github.com/metacubex/protobuf-go v0.0.0-20260306035419-7ceee0674686
+diff --git a/candidate.sum b/candidate.sum
+new file mode 100644
+index 00000000..17446563
+--- /dev/null
++++ b/candidate.sum
+@@ -0,0 +1,397 @@
++github.com/RyuaNerin/go-krypto v1.3.0 h1:smavTzSMAx8iuVlGb4pEwl9MD2qicqMzuXR2QWp2/Pg=
++github.com/RyuaNerin/go-krypto v1.3.0/go.mod h1:9R9TU936laAIqAmjcHo/LsaXYOZlymudOAxjaBf62UM=
++github.com/RyuaNerin/testingutil v0.1.0 h1:IYT6JL57RV3U2ml3dLHZsVtPOP6yNK7WUVdzzlpNrss=
++github.com/RyuaNerin/testingutil v0.1.0/go.mod h1:yTqj6Ta/ycHMPJHRyO12Mz3VrvTloWOsy23WOZH19AA=
++github.com/Yawning/aez v0.0.0-20211027044916-e49e68abd344 h1:cDVUiFo+npB0ZASqnw4q90ylaVAbnYyx0JYqK4YcGok=
++github.com/Yawning/aez v0.0.0-20211027044916-e49e68abd344/go.mod h1:9pIqrY6SXNL8vjRQE5Hd/OL5GyK/9MrGUWs87z/eFfk=
++github.com/ajg/form v1.7.1 h1:OsnBDzTkrWdrxvEnO68I72ZVGJGNaMwPhoAm0V+llgc=
++github.com/ajg/form v1.7.1/go.mod h1:HL757PzLyNkj5AIfptT6L+iGNeXTlnrr/oDePGc/y7Q=
++github.com/akutz/memconn v0.1.0 h1:NawI0TORU4hcOMsMr11g7vwlCdkYeLKXBcxWu2W/P8A=
++github.com/akutz/memconn v0.1.0/go.mod h1:Jo8rI7m0NieZyLI5e2CDlRdRqRRB4S7Xp77ukDjH+Fw=
++github.com/andybalholm/brotli v1.1.1 h1:PR2pgnyFznKEugtsUo0xLdDop5SKXd5Qf5ysW+7XdTA=
++github.com/andybalholm/brotli v1.1.1/go.mod h1:05ib4cKhjx3OQYUY22hTVd34Bc8upXjOLL2rKwwZBoA=
++github.com/andybalholm/brotli v1.2.7 h1:UgafRPGMam5ySHfRkhthMqOFA6IFoeF3D7mWIDLjG5A=
++github.com/andybalholm/brotli v1.2.7/go.mod h1:rzTDkvFWvIrjDXZHkuS16NPggd91W3kUSvPlQ1pLaKY=
++github.com/bahlo/generic-list-go v0.2.0 h1:5sz/EEAK+ls5wF+NeqDpk5+iNdMDXrh3z3nPnH1Wvgk=
++github.com/bahlo/generic-list-go v0.2.0/go.mod h1:2KvAjgMlE5NNynlg/5iLrrCCZ2+5xWbdbCW3pNTGyYg=
++github.com/blang/semver v3.5.1+incompatible/go.mod h1:kRBLl5iJ+tD4TcOOxsy/0fnwebNt5EWlYSAyrTnjyyk=
++github.com/bodgit/plumbing v1.3.0 h1:pf9Itz1JOQgn7vEOE7v7nlEfBykYqvUYioC61TwWCFU=
++github.com/bodgit/plumbing v1.3.0/go.mod h1:JOTb4XiRu5xfnmdnDJo6GmSbSbtSyufrsyZFByMtKEs=
++github.com/bodgit/windows v1.0.1 h1:tF7K6KOluPYygXa3Z2594zxlkbKPAOvqr97etrGNIz4=
++github.com/bodgit/windows v1.0.1/go.mod h1:a6JLwrB4KrTR5hBpp8FI9/9W9jJfeQ2h4XDXU74ZCdM=
++github.com/cilium/ebpf v0.12.3 h1:8ht6F9MquybnY97at+VDZb3eQQr8ev79RueWeVaEcG4=
++github.com/cilium/ebpf v0.12.3/go.mod h1:TctK1ivibvI3znr66ljgi4hqOT8EYQjz1KWBfb1UVgM=
++github.com/coder/websocket v1.8.12 h1:5bUXkEPPIbewrnkU8LTCLVaxi4N4J8ahufH2vlo4NAo=
++github.com/coder/websocket v1.8.12/go.mod h1:LNVeNrXQZfe5qhS9ALED3uA+l5pPqvwXg3CKoDBB2gs=
++github.com/coreos/go-iptables v0.8.0 h1:MPc2P89IhuVpLI7ETL/2tx3XZ61VeICZjYqDEgNsPRc=
++github.com/coreos/go-iptables v0.8.0/go.mod h1:Qe8Bv2Xik5FyTXwgIbLAnv2sWSBmvWdFETJConOQ//Q=
++github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
++github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
++github.com/dlclark/regexp2 v1.12.0 h1:0j4c5qQmnC6XOWNjP3PIXURXN2gWx76rd3KvgdPkCz8=
++github.com/dlclark/regexp2 v1.12.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
++github.com/dunglas/httpsfv v1.0.2 h1:iERDp/YAfnojSDJ7PW3dj1AReJz4MrwbECSSE59JWL0=
++github.com/dunglas/httpsfv v1.0.2/go.mod h1:zID2mqw9mFsnt7YC3vYQ9/cjq30q41W+1AnDwH8TiMg=
++github.com/easytier/easytier/easytier-go v0.0.0-20261111015056-2abb1676b475 h1:L5C1yfYJyzcX7lCWi6aEX8H/0gBKqnlGcVxaBfQVTY8=
++github.com/easytier/easytier/easytier-go v0.0.0-20261111015056-2abb1676b475/go.mod h1:fCEi5+K2yt+sPDONSWO1uNpOifrwPgFGvm3J0YrFRvk=
++github.com/enfein/mieru/v3 v3.39.0 h1:22WJN9i7I4FrY1cTAVp5KfKOFm4sWrXVOXhqf5fkdr8=
++github.com/enfein/mieru/v3 v3.39.0/go.mod h1:zJBUCsi5rxyvHM8fjFf+GLaEl4OEjjBXr1s5F6Qd3hM=
++github.com/enfein/mieru/v3 v3.40.0 h1:J4M+g7YWi4eU2rYKPvEE3IdY8VB8Kw4xuybLCf+h6PU=
++github.com/enfein/mieru/v3 v3.40.0/go.mod h1:zJBUCsi5rxyvHM8fjFf+GLaEl4OEjjBXr1s5F6Qd3hM=
++github.com/ericlagergren/aegis v0.0.0-20250325060835-cd0defd64358 h1:kXYqH/sL8dS/FdoFjr12ePjnLPorPo2FsnrHNuXSDyo=
++github.com/ericlagergren/aegis v0.0.0-20250325060835-cd0defd64358/go.mod h1:hkIFzoiIPZYxdFOOLyDho59b7SrDfo+w3h+yWdlg45I=
++github.com/ericlagergren/polyval v0.0.0-20220411101811-e25bc10ba391 h1:8j2RH289RJplhA6WfdaPqzg1MjH2K8wX5e0uhAxrw2g=
++github.com/ericlagergren/polyval v0.0.0-20220411101811-e25bc10ba391/go.mod h1:K2R7GhgxrlJzHw2qiPWsCZXf/kXEJN9PLnQK73Ll0po=
++github.com/ericlagergren/saferand v0.0.0-20220206064634-960a4dd2bc5c h1:RUzBDdZ+e/HEe2Nh8lYsduiPAZygUfVXJn0Ncj5sHMg=
++github.com/ericlagergren/saferand v0.0.0-20220206064634-960a4dd2bc5c/go.mod h1:ETASDWf/FmEb6Ysrtd1QhjNedUU/ZQxBCRLh60bQ/UI=
++github.com/ericlagergren/siv v0.0.0-20220507050439-0b757b3aa5f1 h1:tlDMEdcPRQKBEz5nGDMvswiajqh7k8ogWRlhRwKy5mY=
++github.com/ericlagergren/siv v0.0.0-20220507050439-0b757b3aa5f1/go.mod h1:4RfsapbGx2j/vU5xC/5/9qB3kn9Awp1YDiEnN43QrJ4=
++github.com/ericlagergren/subtle v0.0.0-20220507045147-890d697da010 h1:fuGucgPk5dN6wzfnxl3D0D3rVLw4v2SbBT9jb4VnxzA=
++github.com/ericlagergren/subtle v0.0.0-20220507045147-890d697da010/go.mod h1:JtBcj7sBuTTRupn7c2bFspMDIObMJsVK8TeUvpShPok=
++github.com/frankban/quicktest v1.14.6 h1:7Xjx+VpznH+oBnejlPUj8oUpdxnVs4f8XU8WnHkI4W8=
++github.com/frankban/quicktest v1.14.6/go.mod h1:4ptaffx2x8+WTWXmUCuVU6aPUX1/Mz7zb5vbUoiM6w0=
++github.com/fsnotify/fsnotify v1.9.0 h1:2Ml+OJNzbYCTzsxtv8vKSFD9PbJjmhYF14k/jKC7S9k=
++github.com/fsnotify/fsnotify v1.9.0/go.mod h1:8jBTzvmWwFyi3Pb8djgCCO5IBqzKJ/Jwo8TRcHyHii0=
++github.com/fxamacker/cbor/v2 v2.9.0 h1:NpKPmjDBgUfBms6tr6JZkTHtfFGcMKsw3eGcmD/sapM=
++github.com/fxamacker/cbor/v2 v2.9.0/go.mod h1:vM4b+DJCtHn+zz7h3FFp/hDAI9WNWCsZj23V5ytsSxQ=
++github.com/gaukas/godicttls v0.0.4 h1:NlRaXb3J6hAnTmWdsEKb9bcSBD6BvcIjdGdeb0zfXbk=
++github.com/gaukas/godicttls v0.0.4/go.mod h1:l6EenT4TLWgTdwslVb4sEMOCf7Bv0JAK67deKr9/NCI=
++github.com/github/fakeca v0.1.0 h1:Km/MVOFvclqxPM9dZBC4+QE564nU4gz4iZ0D9pMw28I=
++github.com/github/fakeca v0.1.0/go.mod h1:+bormgoGMMuamOscx7N91aOuUST7wdaJ2rNjeohylyo=
++github.com/go-ole/go-ole v1.3.0 h1:Dt6ye7+vXGIKZ7Xtk4s6/xVdGDQynvom7xCFEdWr6uE=
++github.com/go-ole/go-ole v1.3.0/go.mod h1:5LS6F96DhAwUc7C+1HLexzMXY1xGRSryjyPPKW6zv78=
++github.com/gobwas/httphead v0.1.0 h1:exrUm0f4YX0L7EBwZHuCF4GDp8aJfVeBrlLQrs6NqWU=
++github.com/gobwas/httphead v0.1.0/go.mod h1:O/RXo79gxV8G+RqlR/otEwx4Q36zl9rqC5u12GKvMCM=
++github.com/gobwas/pool v0.2.1 h1:xfeeEhW7pwmX8nuLVlqbzVc7udMDrwetjEv+TZIz1og=
++github.com/gobwas/pool v0.2.1/go.mod h1:q8bcK0KcYlCgd9e7WYLm9LpyS+YeLd8JVDW6WezmKEw=
++github.com/gobwas/ws v1.4.0 h1:CTaoG1tojrh4ucGPcoJFiAQUAsEWekEWvLy7GsVNqGs=
++github.com/gobwas/ws v1.4.0/go.mod h1:G3gNqMNtPppf5XUz7O4shetPpcZ1VJ7zt18dlUeakrc=
++github.com/gobwas/ws v1.5.0 h1:jWzPex0GE9QidvBrBNddDmC5aZzvCXTg2qCZ/UA6nLg=
++github.com/gobwas/ws v1.5.0/go.mod h1:q9xc6wHP8xO4NsQjTN1y7E37A9+fV/Xz2LgNcyeRbyE=
++github.com/gobwas/ws v1.6.0 h1:xleyKxpyLbTkVLZiKE/J8yYrUCWNaQCfyb+B0ji0/fo=
++github.com/gobwas/ws v1.6.0/go.mod h1:q9xc6wHP8xO4NsQjTN1y7E37A9+fV/Xz2LgNcyeRbyE=
++github.com/gofrs/uuid/v5 v5.4.0 h1:EfbpCTjqMuGyq5ZJwxqzn3Cbr2d0rUZU7v5ycAk/e/0=
++github.com/gofrs/uuid/v5 v5.4.0/go.mod h1:CDOjlDMVAtN56jqyRUZh58JT31Tiw7/oQyEXZV+9bD8=
++github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 h1:f+oWsMOmNPc8JmEHVZIycC7hBoQxHH9pNKQORJNozsQ=
++github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8/go.mod h1:wcDNUvekVysuuOpQKo3191zZyTpiI6se1N1ULghS0sw=
++github.com/golang/protobuf v1.3.1/go.mod h1:6lQm79b+lXiMfvg/cZm0SGofjICqVBUtrP5yJMmIC1U=
++github.com/golang/snappy v1.0.0 h1:Oy607GVXHs7RtbggtPBnr2RmDArIsAefDwvrdWvRhGs=
++github.com/golang/snappy v1.0.0/go.mod h1:/XxbfmMg8lxefKM7IXC3fBNl/7bRcc72aCRzEWrmP2Q=
++github.com/google/btree v1.1.3 h1:CVpQJjYgC4VbzxeGVHfvZrv1ctoYCAI8vbl07Fcxlyg=
++github.com/google/btree v1.1.3/go.mod h1:qOPhT0dTNdNzV6Z/lhRX0YXUafgPLFUh+gZMl761Gm4=
++github.com/google/go-cmp v0.6.0 h1:ofyhxvXcZhMsU5ulbFiLKl/XBFqE1GSq7atu8tAmTRI=
++github.com/google/go-cmp v0.6.0/go.mod h1:17dUlkBOakJ0+DkrSSNjCkIjxS6bF9zb3elmeNGIjoY=
++github.com/google/pprof v0.0.0-20240727154555-813a5fbdbec8 h1:FKHo8hFI3A+7w0aUQuYXQ+6EN5stWmeY/AZqtM8xk9k=
++github.com/google/pprof v0.0.0-20240727154555-813a5fbdbec8/go.mod h1:K1liHPHnj73Fdn/EKuT8nrFqBihUSKXoLYU0BuatOYo=
++github.com/google/tink/go v1.6.1 h1:t7JHqO8Ath2w2ig5vjwQYJzhGEZymedQc90lQXUBa4I=
++github.com/google/tink/go v1.6.1/go.mod h1:IGW53kTgag+st5yPhKKwJ6u2l+SSp5/v9XF7spovjlY=
++github.com/hashicorp/golang-lru/v2 v2.0.7 h1:a+bsQ5rvGLjzHuww6tVxozPZFVghXaHOwFs4luLUK2k=
++github.com/hashicorp/golang-lru/v2 v2.0.7/go.mod h1:QeFd9opnmA6QUJc5vARoKUSoFhyfM2/ZepoAG6RGpeM=
++github.com/insomniacslk/dhcp v0.0.0-20250109001534-8abf58130905 h1:q3OEI9RaN/wwcx+qgGo6ZaoJkCiDYe/gjDLfq7lQQF4=
++github.com/insomniacslk/dhcp v0.0.0-20250109001534-8abf58130905/go.mod h1:VvGYjkZoJyKqlmT1yzakUs4mfKMNB0XdODP0+rdml6k=
++github.com/insomniacslk/dhcp v0.0.0-20260719225207-c76316d4aa82 h1:y5aU8Uvl7eyM5WNgdQvRxbMJb+zo7pD+S72/Yo4pvnQ=
++github.com/insomniacslk/dhcp v0.0.0-20260719225207-c76316d4aa82/go.mod h1:qfvBmyDNp+/liLEYWRvqny/PEz9hGe2Dz833eXILSmo=
++github.com/josharian/native v1.0.1-0.20221213033349-c1e37c09b531/go.mod h1:7X/raswPFr05uY3HiLlYeyQntB6OO7E/d2Cu7qoaN2w=
++github.com/josharian/native v1.1.0 h1:uuaP0hAbW7Y4l0ZRQ6C9zfb7Mg1mbFKry/xzDAfmtLA=
++github.com/josharian/native v1.1.0/go.mod h1:7X/raswPFr05uY3HiLlYeyQntB6OO7E/d2Cu7qoaN2w=
++github.com/jsimonetti/rtnetlink v1.4.0 h1:Z1BF0fRgcETPEa0Kt0MRk3yV5+kF1FWTni6KUFKrq2I=
++github.com/jsimonetti/rtnetlink v1.4.0/go.mod h1:5W1jDvWdnthFJ7fxYX1GMK07BUpI4oskfOqvPteYS6E=
++github.com/klauspost/compress v1.17.9 h1:6KIumPrER1LHsvBVuDa0r5xaG0Es51mhhB9BQB2qeMA=
++github.com/klauspost/compress v1.17.9/go.mod h1:Di0epgTjJY877eYKx5yC51cX2A2Vl2ibi7bDH9ttBbw=
++github.com/klauspost/compress v1.20.2 h1:v5tiZvm1KGLyg5d5oXdXe3lsSPrbEUiKoXGia//I7Qo=
++github.com/klauspost/compress v1.20.2/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
++github.com/klauspost/cpuid/v2 v2.2.6 h1:ndNyv040zDGIDh8thGkXYjnFtiN02M1PVVF+JE/48xc=
++github.com/klauspost/cpuid/v2 v2.2.6/go.mod h1:Lcz8mBdAVJIBVzewtcLocK12l3Y+JytZYpaMropDUws=
++github.com/klauspost/reedsolomon v1.12.3 h1:tzUznbfc3OFwJaTebv/QdhnFf2Xvb7gZ24XaHLBPmdc=
++github.com/klauspost/reedsolomon v1.12.3/go.mod h1:3K5rXwABAvzGeR01r6pWZieUALXO/Tq7bFKGIb4m4WI=
++github.com/kr/pretty v0.3.1 h1:flRD4NNwYAUpkphVc1HcthR4KEIFJ65n8Mw5qdRn3LE=
++github.com/kr/pretty v0.3.1/go.mod h1:hoEshYVHaxMs3cyo3Yncou5ZscifuDolrwPKZanG3xk=
++github.com/kr/text v0.2.0 h1:5Nx0Ya0ZqY2ygV366QzturHI13Jq95ApcVaJBhpS+AY=
++github.com/kr/text v0.2.0/go.mod h1:eLer722TekiGuMkidMxC/pM04lWEeraHUUmBw8l2grE=
++github.com/mdlayher/netlink v1.7.2 h1:/UtM3ofJap7Vl4QWCPDGXY8d3GIY2UGSDbK+QWmY8/g=
++github.com/mdlayher/netlink v1.7.2/go.mod h1:xraEF7uJbxLhc5fpHL4cPe221LI2bdttWlU+ZGLfQSw=
++github.com/mdlayher/socket v0.5.1 h1:VZaqt6RkGkt2OE9l3GcC6nZkqD3xKeQLyfleW/uBcos=
++github.com/mdlayher/socket v0.5.1/go.mod h1:TjPLHI1UgwEv5J1B5q0zTZq12A/6H7nKmtTanQE37IQ=
++github.com/metacubex/age v0.0.0-20260603010618-28d156b4ea78 h1:LqWr0vb9zDNuQS+jJd4fnRYk/SEI7KJ7TDe/L4WFK48=
++github.com/metacubex/age v0.0.0-20260603010618-28d156b4ea78/go.mod h1:BTBG/iVY7rg3qq5WdVCg0GFk58CSvCDSbjy8I7kEx/c=
++github.com/metacubex/amneziawg-go v0.0.0-20260908071407-0c1c6f40ecd7 h1:OJa/EzqUNScl8X4UCUfG5DDqRdEds89k2XwzBZrnqcE=
++github.com/metacubex/amneziawg-go v0.0.0-20260908071407-0c1c6f40ecd7/go.mod h1:MsM/5czONyXMJ3PRr5DbQ4O/BxzAnJWOIcJdLzW6qHY=
++github.com/metacubex/ascon v0.1.0 h1:6ZWxmXYszT1XXtwkf6nxfFhc/OTtQ9R3Vyj1jN32lGM=
++github.com/metacubex/ascon v0.1.0/go.mod h1:eV5oim4cVPPdEL8/EYaTZ0iIKARH9pnhAK/fcT5Kacc=
++github.com/metacubex/bart v0.29.0 h1:yVc/lLdDqn+7FShI0qUghStHl0/d3mn4EH/I5R5niKk=
++github.com/metacubex/bart v0.29.0/go.mod h1:DCcyfP4MC+Zy7sLK7XeGuMw+P5K9mIRsYOBgiE8icsI=
++github.com/metacubex/bbolt v0.0.0-20260706163408-d4ec34ad7c48 h1:D+AoQ7g/ZeZAHAapelrZB0xUNRcDGuoNLcGmHCnC9Ss=
++github.com/metacubex/bbolt v0.0.0-20260706163408-d4ec34ad7c48/go.mod h1:yOfzykxfYIEVOtEys6KOKwxy75M2I/KtOQ+p3Kzc8/k=
++github.com/metacubex/blake3 v0.1.0 h1:KGnjh/56REO7U+cgZA8dnBhxdP7jByrG7hTP+bu6cqY=
++github.com/metacubex/blake3 v0.1.0/go.mod h1:CCkLdzFrqf7xmxCdhQFvJsRRV2mwOLDoSPg6vUTB9Uk=
++github.com/metacubex/chacha v0.1.5 h1:fKWMb/5c7ZrY8Uoqi79PPFxl+qwR7X/q0OrsAubyX2M=
++github.com/metacubex/chacha v0.1.5/go.mod h1:Djn9bPZxLTXbJFSeyo0/qzEzQI+gUSSzttuzZM75GH8=
++github.com/metacubex/chi v0.1.1 h1:GajmCIXSIPAZNxqTTYpkCrkY9suBz9wjIdgPcoQ5K1A=
++github.com/metacubex/chi v0.1.1/go.mod h1:/CvDXe8jZD/ecU8Y7fmS5XKLRR44UDmC6/IBkRIb6Z4=
++github.com/metacubex/connect-ip-go v0.0.0-20260727083417-67ccdb0cf771 h1:nLGBvwQ2vmsD+gU/XWBQH3xaYCM3vQCJIqPfw3mc/L0=
++github.com/metacubex/connect-ip-go v0.0.0-20260727083417-67ccdb0cf771/go.mod h1:9FjDcopUc+tgUva3dauAVzrYPHd0rant+zkvyECzkMg=
++github.com/metacubex/cpu v0.1.2 h1:xJHPWLkGilSWm6vEvzz8Loe+UusODRkVnuXz96TWAZo=
++github.com/metacubex/cpu v0.1.2/go.mod h1:09VEt4dSRLR+bOA8l4w4NDuzGZ8n5dkMv7e8axgEeTU=
++github.com/metacubex/edwards25519 v1.2.0 h1:pIQZLBsjQgg3Nl/c86YYFEUAbL5qQRnPq4LrgIw0KK4=
++github.com/metacubex/edwards25519 v1.2.0/go.mod h1:NCQF3J/Ki7382FJuokwsywEIIEI/gro/3smyXgQJsx0=
++github.com/metacubex/fswatch v0.1.1 h1:jqU7C/v+g0qc2RUFgmAOPoVvfl2BXXUXEumn6oQuxhU=
++github.com/metacubex/fswatch v0.1.1/go.mod h1:czrTT7Zlbz7vWft8RQu9Qqh+JoX+Nnb+UabuyN1YsgI=
++github.com/metacubex/gopacket v1.1.20-0.20230608035415-7e2f98a3e759 h1:cjd4biTvOzK9ubNCCkQ+ldc4YSH/rILn53l/xGBFHHI=
++github.com/metacubex/gopacket v1.1.20-0.20230608035415-7e2f98a3e759/go.mod h1:UHOv2xu+RIgLwpXca7TLrXleEd4oR3sPatW6IF8wU88=
++github.com/metacubex/gvisor v0.0.0-20260922041103-e2cbcd6e7400 h1:r9YO+xZUWi+xQROzdYkKL2twoliSJh34vOHMVAqsaL8=
++github.com/metacubex/gvisor v0.0.0-20260922041103-e2cbcd6e7400/go.mod h1:mBJW3UXUusd8ZYO5M6mig0uScIey9iIubgdIiQAk2ug=
++github.com/metacubex/hkdf v0.1.0 h1:fPA6VzXK8cU1foc/TOmGCDmSa7pZbxlnqhl3RNsthaA=
++github.com/metacubex/hkdf v0.1.0/go.mod h1:3seEfds3smgTAXqUGn+tgEJH3uXdsUjOiduG/2EtvZ4=
++github.com/metacubex/hpke v0.1.0 h1:gu2jUNhraehWi0P/z5HX2md3d7L1FhPQE6/Q0E9r9xQ=
++github.com/metacubex/hpke v0.1.0/go.mod h1:vfDm6gfgrwlXUxKDkWbcE44hXtmc1uxLDm2BcR11b3U=
++github.com/metacubex/http v0.1.8 h1:d91onDan2ZXYE8W/uAy5oFmXHH2xi1L7LbGPV5EmCM0=
++github.com/metacubex/http v0.1.8/go.mod h1:Nxx0zZAo2AhRfanyL+fmmK6ACMtVsfpwIl1aFAik2Eg=
++github.com/metacubex/jls-quic-go v0.0.0-20260727080412-732f2fc9a34d h1:OF3TUGKdHRrRMp7nb0Pa72QYwKPol9NqSy2yTcP2Sog=
++github.com/metacubex/jls-quic-go v0.0.0-20260727080412-732f2fc9a34d/go.mod h1:dH8StPlpZ7atSUuTnfTnRXvJK22nOtQVimNwQ9Gmk58=
++github.com/metacubex/jls-tls v0.0.0-20260723084315-67adc0e2f796 h1:1iI4np/Dm1ztCfTW2LoN166O6n728HXMc11aIazYdps=
++github.com/metacubex/jls-tls v0.0.0-20260723084315-67adc0e2f796/go.mod h1:mmqs889W/TqPlfNRDa2UyJvRiLyiTJIEnWHkcj3SKB8=
++github.com/metacubex/jsonv2 v0.0.0-20260721082349-16b4998c8f89 h1:v41RWXQbmSD1wqOuoN5VvRHo78wuSziG/bbsLdeH2TQ=
++github.com/metacubex/jsonv2 v0.0.0-20260721082349-16b4998c8f89/go.mod h1:F4sVXat6QjPXkNsKRDyyG3BhSkxPFFnRPEIwmmyCgbg=
++github.com/metacubex/kcp-go v0.0.0-20260105040817-550693377604 h1:hJwCVlE3ojViC35MGHB+FBr8TuIf3BUFn2EQ1VIamsI=
++github.com/metacubex/kcp-go v0.0.0-20260105040817-550693377604/go.mod h1:lpmN3m269b3V5jFCWtffqBLS4U3QQoIid9ugtO+OhVc=
++github.com/metacubex/mhurl v0.1.0 h1:ZdW4Zxe3j3uJ89gNytOazHu6kbHn5owutN/VfXOI8GE=
++github.com/metacubex/mhurl v0.1.0/go.mod h1:2qpQImCbXoUs6GwJrjuEXKelPyoimsIXr07eNKZdS00=
++github.com/metacubex/mipstack v0.0.0-20261019124225-9a80a07eaeb9 h1:/uFijgwBH3L7m/Ztfd+XpQjMmYgN74FjNTxperKhtdQ=
++github.com/metacubex/mipstack v0.0.0-20261019124225-9a80a07eaeb9/go.mod h1:+bbwALZI0pbi2auSG5A3ptdpV2DZ2eLObziXo+P7oj0=
++github.com/metacubex/mlkem v0.1.0 h1:wFClitonSFcmipzzQvax75beLQU+D7JuC+VK1RzSL8I=
++github.com/metacubex/mlkem v0.1.0/go.mod h1:amhaXZVeYNShuy9BILcR7P0gbeo/QLZsnqCdL8U2PDQ=
++github.com/metacubex/nftables v0.0.0-20260426003805-208c2c1ba2cb h1:wk6mHYPURSUvWcUv72gNP79oiylFsscBSDPJ6ieV6Iw=
++github.com/metacubex/nftables v0.0.0-20260426003805-208c2c1ba2cb/go.mod h1:73ZrCfhdkW4F2E2GAlta3km/S2RHhFNogCMtWZV2anQ=
++github.com/metacubex/protobuf-go v0.0.0-20260306035419-7ceee0674686 h1:PIXmYT2anQt9V8vdmwixtbIJxOpoPXJfIACHPjXEgnE=
++github.com/metacubex/protobuf-go v0.0.0-20260306035419-7ceee0674686/go.mod h1:eQV7juxFZIdRgjMxtVqP+6BssKoTZQ1RM0fc58BsCZY=
++github.com/metacubex/qpack v0.6.0 h1:YqClGIMOpiRYLjV1qOs483Od08MdPgRnHjt90FuaAKw=
++github.com/metacubex/qpack v0.6.0/go.mod h1:lKGSi7Xk94IMvHGOmxS9eIei3bvIqpOAImEBsaOwTkA=
++github.com/metacubex/quic-go v0.61.1-0.20260727080200-2548683b76f4 h1:7oX6CpHVqoUXNyyt0MTuO5ywd1qVe1S1t3jXWMW7bYc=
++github.com/metacubex/quic-go v0.61.1-0.20260727080200-2548683b76f4/go.mod h1:KTmibo7vZo0gCxdFWrPEQ/u/RGt92mJkrXDE2Qg2/AU=
++github.com/metacubex/randv2 v0.2.0 h1:uP38uBvV2SxYfLj53kuvAjbND4RUDfFJjwr4UigMiLs=
++github.com/metacubex/randv2 v0.2.0/go.mod h1:kFi2SzrQ5WuneuoLLCMkABtiBu6VRrMrWFqSPyj2cxY=
++github.com/metacubex/restls-client-go v0.1.9 h1:QmLKwVFuAjB6rL9lQNKj8CuwHqGMJjV36oskeBPEtVs=
++github.com/metacubex/restls-client-go v0.1.9/go.mod h1:BN/U52vPw7j8VTSh2vleD/MnmVKCov84mS5VcjVHH4g=
++github.com/metacubex/sevenzip v1.6.4 h1:OIL+DeOeSAbKNsjqxcYUMiarRmX6Kaxakb0GT7E9Oik=
++github.com/metacubex/sevenzip v1.6.4/go.mod h1:FP3X9bzFKj9wPxifGN9B3w2fIEicMjzKYIGIhnu+1pw=
++github.com/metacubex/sing v0.5.9 h1:R4JVFIHnkbRsvvrZs/sYAdoZ9K/P6DqlD8ZoSQAejFs=
++github.com/metacubex/sing v0.5.9/go.mod h1:ynXUNwUt4dfOFO805EWzw3ORmNWXoexziwn5XYCfsq8=
++github.com/metacubex/sing-mux v0.3.12 h1:80jrJsGgRW7ZHpJCRpwJhG3yzT5muEHIWjaOsDJZ2wE=
++github.com/metacubex/sing-mux v0.3.12/go.mod h1:8bT7ZKT3clRrJjYc/x5CRYibC1TX/bK73a3r3+2E+Fc=
++github.com/metacubex/sing-quic v0.0.0-20260904234848-1c242664697a h1:qZzQwtWDrPU1LXoMow0/iLHY3mb7uauS/mho8hYcenE=
++github.com/metacubex/sing-quic v0.0.0-20260904234848-1c242664697a/go.mod h1:6ayFGfzzBE85csgQkM3gf4neFq6s0losHlPRSxY+nuk=
++github.com/metacubex/sing-shadowsocks v0.2.13 h1:PKmInHy9+4nY3FLhmKcWdASUBo9WZ/KrSPWjNpGaUTQ=
++github.com/metacubex/sing-shadowsocks v0.2.13/go.mod h1:2e5EIaw0rxKrm1YTRmiMnDulwbGxH9hAFlrwQLQMQkU=
++github.com/metacubex/sing-shadowsocks v0.2.14 h1:P9HUtAPRVa24sB0dHwwTUkaEu5V0A8FGXJ35zdNAbN4=
++github.com/metacubex/sing-shadowsocks v0.2.14/go.mod h1:kUDOwF06u5/zSkwPQa0BSdYLa1a7XtGVFik1/VSTkN0=
++github.com/metacubex/sing-shadowsocks2 v0.2.8 h1:6MoODu7BAcnwIC0w9muq+2LZVz01wWD07L5IRhOty9Q=
++github.com/metacubex/sing-shadowsocks2 v0.2.8/go.mod h1:vOEbfKC60txi0ca+yUlqEwOGc3Obl6cnSgx9Gf45KjE=
++github.com/metacubex/sing-tun v0.4.29 h1:KIULEuW0iFXxLegOgrW8orq5Sx4TCBBhwo6j8+CIFBs=
++github.com/metacubex/sing-tun v0.4.29/go.mod h1:eCWMOzQLc804EJBORaOxUOHzqTjb8qbCnO2tbsQF1vA=
++github.com/metacubex/sing-tun v0.4.30 h1:I2uduvwspsREhnEJ3PAOZKE/tIYgwy2TN/ipPWTBjNA=
++github.com/metacubex/sing-tun v0.4.30/go.mod h1:eCWMOzQLc804EJBORaOxUOHzqTjb8qbCnO2tbsQF1vA=
++github.com/metacubex/sing-vmess v0.2.5 h1:m9Zt5I27lB9fmLMZfism9sH2LcnAfShZfwSkf6/KJoE=
++github.com/metacubex/sing-vmess v0.2.5/go.mod h1:AwtlzUgf8COe9tRYAKqWZ+leDH7p5U98a0ZUpYehl8Q=
++github.com/metacubex/sing-wireguard v0.0.0-20261002050126-e5fa1a607406 h1:sronRtbNXPCT9sOpcsISq87w4mLufxP7mQFUEg+zUCY=
++github.com/metacubex/sing-wireguard v0.0.0-20261002050126-e5fa1a607406/go.mod h1:OiYj4hitKrN1YIrgGHXp6zKnc9asCspF+SrYlLN2hYQ=
++github.com/metacubex/smux v0.0.0-20260105030934-d0c8756d3141 h1:DK2l6m2Fc85H2BhiAPgbJygiWhesPlfGmF+9Vw6ARdk=
++github.com/metacubex/smux v0.0.0-20260105030934-d0c8756d3141/go.mod h1:/yI4OiGOSn0SURhZdJF3CbtPg3nwK700bG8TZLMBvAg=
++github.com/metacubex/ssh v0.1.0 h1:iGfr99qk/eMHzUnQ/0bTxXT8+8SWqLSHBWDHoAhngzw=
++github.com/metacubex/ssh v0.1.0/go.mod h1:NUtl0d+/f2cG9ECEpMM8iCVOpmggQlC13oLeDUONDlU=
++github.com/metacubex/tailscale v0.0.0-20260821153257-ff0ecd818181 h1:hWsSSzuCHe+WvPV1zhoJ8gXTXbp/5nhpPKxtpqgIXu0=
++github.com/metacubex/tailscale v0.0.0-20260821153257-ff0ecd818181/go.mod h1:fMMYScJPYt8Ss3D4VhontA2uV2N9NPZbbXsPP6LgQeo=
++github.com/metacubex/tailscale-wireguard-go v0.0.0-20260725073821-e61ab99cede2 h1:nKyLVJEU4jsLVx+rdqbDUbEKTX/Sdu161AeVoZC9tlY=
++github.com/metacubex/tailscale-wireguard-go v0.0.0-20260725073821-e61ab99cede2/go.mod h1:W00EeoPdd2jbV3+ZUa0m2b7FdKx5B1LFsXvEpy7cToQ=
++github.com/metacubex/tfo-go v0.0.0-20261026151606-08d83ec08c84 h1:mWjqcMU28lJ1+J9lkk/INJ1TIJbYvtarrsYiLlmEo48=
++github.com/metacubex/tfo-go v0.0.0-20261026151606-08d83ec08c84/go.mod h1:l9oLnLoEXyGZ5RVLsh7QCC5XsouTUyKk4F2nLm2DHLw=
++github.com/metacubex/tls v0.1.9 h1:pcHJSwFeHNswF96Z5RQW+j5cmwI2AYPdsNumK6JJSls=
++github.com/metacubex/tls v0.1.9/go.mod h1:0XeVdL0cBw+8i5Hqy3lVeP9IyD/LFTq02ExvHM6rzEM=
++github.com/metacubex/utls v1.9.0-alpha.1 h1:0tE4Pi5eoGnhEvS+ZZvVhEpZh5Ugo2nDQM+69g4SFaM=
++github.com/metacubex/utls v1.9.0-alpha.1/go.mod h1:kncGGVhFaoGn5M3pFe3SXhZCzsbCJayNOH4UEqTKTko=
++github.com/metacubex/wazero v0.0.0-20260628025728-9ae6bdcf2a7d h1:UMFI+kdp0jA8s9tC7oul0pWeTW6s8lnm0dD5PT+RY14=
++github.com/metacubex/wazero v0.0.0-20260628025728-9ae6bdcf2a7d/go.mod h1:p48xp436h1oGfoXuEnVONeDhTW+E2UpY94GAVxA62oI=
++github.com/metacubex/wazero v0.0.0-20261211153333-8380624ed325 h1:Jgue7kjyWe9fUJEppbfGsTv7CbSUzsYz668wu0Y1y4o=
++github.com/metacubex/wazero v0.0.0-20261211153333-8380624ed325/go.mod h1:p48xp436h1oGfoXuEnVONeDhTW+E2UpY94GAVxA62oI=
++github.com/metacubex/wireguard-go v0.0.0-20250820062549-a6cecdd7f57f h1:FGBPRb1zUabhPhDrlKEjQ9lgIwQ6cHL4x8M9lrERhbk=
++github.com/metacubex/wireguard-go v0.0.0-20250820062549-a6cecdd7f57f/go.mod h1:oPGcV994OGJedmmxrcK9+ni7jUEMGhR+uVQAdaduIP4=
++github.com/metacubex/yamux v0.0.0-20250918083631-dd5f17c0be49 h1:lhlqpYHopuTLx9xQt22kSA9HtnyTDmk5XjjQVCGHe2E=
++github.com/metacubex/yamux v0.0.0-20250918083631-dd5f17c0be49/go.mod h1:MBeEa9IVBphH7vc3LNtW6ZujVXFizotPo3OEiHQ+TNU=
++github.com/metacubex/zerotier-go v0.0.0-20260813124750-13fa6f45da5f h1:OS35JZobxU+AUv+9EjH/ULiKwyGciSK98n1CmxitDFo=
++github.com/metacubex/zerotier-go v0.0.0-20260813124750-13fa6f45da5f/go.mod h1:8LxQupX5KaZ6lIcBMdaJ3u5xx7+OIRyq87uyyFA1Yto=
++github.com/miekg/dns v1.1.63 h1:8M5aAw6OMZfFXTT7K5V0Eu5YiiL8l7nUAkyN6C9YwaY=
++github.com/miekg/dns v1.1.63/go.mod h1:6NGHfjhpmr5lt3XPLuyfDJi5AXbNIPM9PY6H6sF1Nfs=
++github.com/mitchellh/go-ps v1.0.0 h1:i6ampVEEF4wQFF+bkYfwYgY+F/uYJDktmvLPf7qIgjc=
++github.com/mitchellh/go-ps v1.0.0/go.mod h1:J4lOc8z8yJs6vUwklHw2XEIiT4z4C40KtWVN3nvg8Pg=
++github.com/mroth/weightedrand/v2 v2.1.0 h1:o1ascnB1CIVzsqlfArQQjeMy1U0NcIbBO5rfd5E/OeU=
++github.com/mroth/weightedrand/v2 v2.1.0/go.mod h1:f2faGsfOGOwc1p94wzHKKZyTpcJUW7OJ/9U4yfiNAOU=
++github.com/oasisprotocol/deoxysii v0.0.0-20220228165953-2091330c22b7 h1:1102pQc2SEPp5+xrS26wEaeb26sZy6k9/ZXlZN+eXE4=
++github.com/oasisprotocol/deoxysii v0.0.0-20220228165953-2091330c22b7/go.mod h1:UqoUn6cHESlliMhOnKLWr+CBH+e3bazUPvFj1XZwAjs=
++github.com/openacid/errors v0.8.1/go.mod h1:GUQEJJOJE3W9skHm8E8Y4phdl2LLEN8iD7c5gcGgdx0=
++github.com/openacid/low v0.1.21 h1:Tr2GNu4N/+rGRYdOsEHOE89cxUIaDViZbVmKz29uKGo=
++github.com/openacid/low v0.1.21/go.mod h1:q+MsKI6Pz2xsCkzV4BLj7NR5M4EX0sGz5AqotpZDVh0=
++github.com/openacid/must v0.1.3/go.mod h1:luPiXCuJlEo3UUFQngVQokV0MPGryeYvtCbQPs3U1+I=
++github.com/openacid/testkeys v0.1.6/go.mod h1:MfA7cACzBpbiwekivj8StqX0WIRmqlMsci1c37CA3Do=
++github.com/oschwald/maxminddb-golang v1.12.0 h1:9FnTOD0YOhP7DGxGsq4glzpGy5+w7pq50AS6wALUMYs=
++github.com/oschwald/maxminddb-golang v1.12.0/go.mod h1:q0Nob5lTCqyQ8WT6FYgS1L7PXKVVbgiymefNwIjPzgY=
++github.com/pierrec/lz4/v4 v4.1.14/go.mod h1:gZWDp/Ze/IJXGXf23ltt2EXimqmTUXEy0GFuRQyBid4=
++github.com/pierrec/lz4/v4 v4.1.27 h1:+PhzhWDrjRj89TH2sw43nE3+4+W8lSxIuQadEHZyjUk=
++github.com/pierrec/lz4/v4 v4.1.27/go.mod h1:EoQMVJgeeEOMsCqCzqFm2O0cJvljX2nGZjcRIPL34O4=
++github.com/pires/go-proxyproto v0.8.0 h1:5unRmEAPbHXHuLjDg01CxJWf91cw3lKHc/0xzKpXEe0=
++github.com/pires/go-proxyproto v0.8.0/go.mod h1:iknsfgnH8EkjrMeMyvfKByp9TiBZCKZM0jx2xmKqnVY=
++github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
++github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
++github.com/prashantv/gostub v1.1.0 h1:BTyx3RfQjRHnUWaGF9oQos79AlQ5k8WNktv7VGvVH4g=
++github.com/prashantv/gostub v1.1.0/go.mod h1:A5zLQHz7ieHGG7is6LLXLz7I8+3LZzsrV0P1IAHhP5U=
++github.com/rasky/go-lzo v0.0.0-20200203143853-96a758eda86e h1:dCWirM5F3wMY+cmRda/B1BiPsFtmzXqV9b0hLWtVBMs=
++github.com/rasky/go-lzo v0.0.0-20200203143853-96a758eda86e/go.mod h1:9leZcVcItj6m9/CfHY5Em/iBrCz7js8LcRQGTKEEv2M=
++github.com/rogpeppe/go-internal v1.12.0 h1:exVL4IDcn6na9z1rAb56Vxr+CgyK3nn3O+epU5NdKM8=
++github.com/rogpeppe/go-internal v1.12.0/go.mod h1:E+RYuTGaKKdloAfM02xzb0FW3Paa99yedzYV+kq4uf4=
++github.com/safchain/ethtool v0.3.0 h1:gimQJpsI6sc1yIqP/y8GYgiXn/NjgvpM0RNoWLVVmP0=
++github.com/safchain/ethtool v0.3.0/go.mod h1:SA9BwrgyAqNo7M+uaL6IYbxpm5wk3L7Mm6ocLW+CJUs=
++github.com/sagernet/netlink v0.0.0-20240612041022-b9a21c07ac6a h1:ObwtHN2VpqE0ZNjr6sGeT00J8uU7JF4cNUdb44/Duis=
++github.com/sagernet/netlink v0.0.0-20240612041022-b9a21c07ac6a/go.mod h1:xLnfdiJbSp8rNqYEdIW/6eDO4mVoogml14Bh2hSiFpM=
++github.com/samber/lo v1.53.0 h1:t975lj2py4kJPQ6haz1QMgtId2gtmfktACxIXArw3HM=
++github.com/samber/lo v1.53.0/go.mod h1:4+MXEGsJzbKGaUEQFKBq2xtfuznW9oz/WrgyzMzRoM0=
++github.com/sina-ghaderi/poly1305 v0.0.0-20220724002748-c5926b03988b h1:rXHg9GrUEtWZhEkrykicdND3VPjlVbYiLdX9J7gimS8=
++github.com/sina-ghaderi/poly1305 v0.0.0-20220724002748-c5926b03988b/go.mod h1:X7qrxNQViEaAN9LNZOPl9PfvQtp3V3c7LTo0dvGi0fM=
++github.com/sina-ghaderi/rabaead v0.0.0-20220730151906-ab6e06b96e8c h1:DjKMC30y6yjG3IxDaeAj3PCoRr+IsO+bzyT+Se2m2Hk=
++github.com/sina-ghaderi/rabaead v0.0.0-20220730151906-ab6e06b96e8c/go.mod h1:NV/a66PhhWYVmUMaotlXJ8fIEFB98u+c8l/CQIEFLrU=
++github.com/sina-ghaderi/rabbitio v0.0.0-20220730151941-9ce26f4f872e h1:ur8uMsPIFG3i4Gi093BQITvwH9znsz2VUZmnmwHvpIo=
++github.com/sina-ghaderi/rabbitio v0.0.0-20220730151941-9ce26f4f872e/go.mod h1:+e5fBW3bpPyo+3uLo513gIUblc03egGjMM0+5GKbzK8=
++github.com/sirupsen/logrus v1.9.4 h1:TsZE7l11zFCLZnZ+teH4Umoq5BhEIfIzfRDZ1Uzql2w=
++github.com/sirupsen/logrus v1.9.4/go.mod h1:ftWc9WdOfJ0a92nsE2jF5u5ZwH8Bv2zdeOC42RjbV2g=
++github.com/stangelandcl/ppmd v0.1.1 h1:c25QazhlWUn5nmR1QOzafKhQxBicAr7GGCKER2aJ8H8=
++github.com/stangelandcl/ppmd v0.1.1/go.mod h1:Rrv7M+/2P5jYr/GMLhBl7Ug3uJ1bUiVzr5LbbaV6xgY=
++github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=
++github.com/stretchr/objx v0.4.0/go.mod h1:YvHI0jy2hoMjB+UWwv71VJQ9isScKT/TqJzVSSt89Yw=
++github.com/stretchr/objx v0.5.0/go.mod h1:Yh+to48EsGEfYuaHDzXPcE3xhTkx73EhmCGUpEOglKo=
++github.com/stretchr/objx v0.5.3 h1:jmXUvGomnU1o3W/V5h2VEradbpJDwGrzugQQvL0POH4=
++github.com/stretchr/objx v0.5.3/go.mod h1:rDQraq+vQZU7Fde9LOZLr8Tax6zZvy4kuNKF+QYS+U0=
++github.com/stretchr/testify v1.3.0/go.mod h1:M5WIy9Dh21IEIfnGCwXGc5bZfKNJtfHm1UVUgZn+9EI=
++github.com/stretchr/testify v1.6.1/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
++github.com/stretchr/testify v1.7.0/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
++github.com/stretchr/testify v1.7.1/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
++github.com/stretchr/testify v1.8.0/go.mod h1:yNjHg4UonilssWZ8iaSj1OCr/vHnekPRkoO+kdMU+MU=
++github.com/stretchr/testify v1.8.1/go.mod h1:w2LPCIKwWwSfY2zedu0+kehJoqGctiVI29o6fzry7u4=
++github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
++github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
++github.com/tailscale/certstore v0.1.1-0.20260409135935-3638fb84b77d h1:JcGKBZAL7ePLwOhUdN8qGQZlP5GueEiIZwY7R62pejE=
++github.com/tailscale/certstore v0.1.1-0.20260409135935-3638fb84b77d/go.mod h1:XrBNfAFN+pwoWuksbFS9Ccxnopa15zJGgXRFN90l3K4=
++github.com/tailscale/go-winio v0.0.0-20231025203758-c4f33415bf55 h1:Gzfnfk2TWrk8Jj4P4c1a3CtQyMaTVCznlkLZI++hok4=
++github.com/tailscale/go-winio v0.0.0-20231025203758-c4f33415bf55/go.mod h1:4k4QO+dQ3R5FofL+SanAUZe+/QfeK0+OIuwDIRu2vSg=
++github.com/tailscale/hujson v0.0.0-20221223112325-20486734a56a h1:SJy1Pu0eH1C29XwJucQo73FrleVK6t4kYz4NVhp34Yw=
++github.com/tailscale/hujson v0.0.0-20221223112325-20486734a56a/go.mod h1:DFSS3NAGHthKo1gTlmEcSBiZrRJXi28rLNd/1udP1c8=
++github.com/tailscale/peercred v0.0.0-20250107143737-35a0c7bd7edc h1:24heQPtnFR+yfntqhI3oAu9i27nEojcQ4NuBQOo5ZFA=
++github.com/tailscale/peercred v0.0.0-20250107143737-35a0c7bd7edc/go.mod h1:f93CXfllFsO9ZQVq+Zocb1Gp4G5Fz0b0rXHLOzt/Djc=
++github.com/u-root/uio v0.0.0-20230220225925-ffce2a382923 h1:tHNk7XK9GkmKUR6Gh8gVBKXc2MVSZ4G/NnWLtzw4gNA=
++github.com/u-root/uio v0.0.0-20230220225925-ffce2a382923/go.mod h1:eLL9Nub3yfAho7qB0MzZizFhTU2QkLeoVsWdHtDW264=
++github.com/ulikunitz/xz v0.5.15 h1:9DNdB5s+SgV3bQ2ApL10xRc35ck0DuIX/isZvIk+ubY=
++github.com/ulikunitz/xz v0.5.15/go.mod h1:nbz6k7qbPmH4IRqmfOplQw/tblSgqTqBwxkY0oWt/14=
++github.com/vishvananda/netlink v1.1.0/go.mod h1:cTgwzPIzzgDAYoQrMm0EdrjRUBkTqKYppBueQtXaqoE=
++github.com/vishvananda/netns v0.0.0-20191106174202-0a2b9b5464df/go.mod h1:JP3t17pCcGlemwknint6hfoeCVQrEMVwxRLRjXpq+BU=
++github.com/vishvananda/netns v0.0.0-20210104183010-2eb08e3e575f/go.mod h1:DD4vA1DwXk04H54A1oHXtwZmA0grkVMdPxx/VGLCah0=
++github.com/vishvananda/netns v0.0.5 h1:DfiHV+j8bA32MFM7bfEunvT8IAqQ/NzSJHtcmW5zdEY=
++github.com/vishvananda/netns v0.0.5/go.mod h1:SpkAiCQRtJ6TvvxPnOSyH3BMl6unz3xZlaprSwhNNJM=
++github.com/vmihailenco/msgpack/v5 v5.4.1 h1:cQriyiUvjTwOHg8QZaPihLWeRAAVoCpE00IUPn0Bjt8=
++github.com/vmihailenco/msgpack/v5 v5.4.1/go.mod h1:GaZTsDaehaPpQVyxrf5mtQlH+pc21PIudVV/E3rRQok=
++github.com/vmihailenco/tagparser/v2 v2.0.0 h1:y09buUbR+b5aycVFQs/g70pqKVZNBmxwAhO7/IwNM9g=
++github.com/vmihailenco/tagparser/v2 v2.0.0/go.mod h1:Wri+At7QHww0WTrCBeu4J6bNtoV6mEfg5OIWRZA9qds=
++github.com/x448/float16 v0.8.4 h1:qLwI1I70+NjRFUR3zs1JPUCgaCXSh3SW62uAKT1mSBM=
++github.com/x448/float16 v0.8.4/go.mod h1:14CWIYCyZA/cWjXOioeEpHeN/83MdbZDRQHoFcYsOfg=
++github.com/xtaci/lossyconn v0.0.0-20190602105132-8df528c0c9ae h1:J0GxkO96kL4WF+AIT3M4mfUVinOCPgf2uUWYFUzN0sM=
++github.com/xtaci/lossyconn v0.0.0-20190602105132-8df528c0c9ae/go.mod h1:gXtu8J62kEgmN++bm9BVICuT/e8yiLI2KFobd/TRFsE=
++github.com/xyproto/randomstring v1.0.5 h1:YtlWPoRdgMu3NZtP45drfy1GKoojuR7hmRcnhZqKjWU=
++github.com/xyproto/randomstring v1.0.5/go.mod h1:rgmS5DeNXLivK7YprL0pY+lTuhNQW3iGxZ18UQApw/E=
++github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=
++github.com/yosida95/uritemplate/v3 v3.0.2/go.mod h1:ILOh0sOhIJR3+L/8afwt/kE++YT040gmv5BQTMR2HP4=
++gitlab.com/go-extension/aes-ccm v0.0.0-20230221065045-e58665ef23c7 h1:UNrDfkQqiEYzdMlNsVvBYOAJWZjdktqFE9tQh5BT2+4=
++gitlab.com/go-extension/aes-ccm v0.0.0-20230221065045-e58665ef23c7/go.mod h1:E+rxHvJG9H6PUdzq9NRG6csuLN3XUx98BfGOVWNYnXs=
++gitlab.com/yawning/bsaes.git v0.0.0-20190805113838-0a714cd429ec h1:FpfFs4EhNehiVfzQttTuxanPIT43FtkkCFypIod8LHo=
++gitlab.com/yawning/bsaes.git v0.0.0-20190805113838-0a714cd429ec/go.mod h1:BZ1RAoRPbCxum9Grlv5aeksu2H8BiKehBYooU2LFiOQ=
++go.uber.org/automaxprocs v1.6.0 h1:O3y2/QNTOdbF+e/dpXNNW7Rx2hZ4sTIPyybbxyNqTUs=
++go.uber.org/automaxprocs v1.6.0/go.mod h1:ifeIMSnPZuznNm6jmdzmU3/bfk01Fe2fotchwEFJ8r8=
++go.uber.org/mock v0.4.0 h1:VcM4ZOtdbR4f6VXfiOpwpVJDL6lCReaZ6mw31wqh7KU=
++go.uber.org/mock v0.4.0/go.mod h1:a6FSlNadKUHUa9IP5Vyt1zh4fC7uAwxMutEAscFbkZc=
++go.yaml.in/yaml/v3 v3.0.5 h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw=
++go.yaml.in/yaml/v3 v3.0.5/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
++go4.org/mem v0.0.0-20240501181205-ae6ca9944745 h1:Tl++JLUCe4sxGu8cTpDzRLd3tN7US4hOxG5YpKCzkek=
++go4.org/mem v0.0.0-20240501181205-ae6ca9944745/go.mod h1:reUoABIJ9ikfM5sgtSF3Wushcza7+WeD01VB9Lirh3g=
++go4.org/netipx v0.0.0-20260823151212-3075585bcbeb h1:XBM4hvfwGAttkkiTIFfeigdfcL1xIfdKXqFdgiHGtDs=
++go4.org/netipx v0.0.0-20260823151212-3075585bcbeb/go.mod h1:PLyyIXexvUFg3Owu6p/WfdlivPbZJsZdgWZlrGope/Y=
++golang.org/x/crypto v0.0.0-20190308221718-c2843e01d9a2/go.mod h1:djNgcEr1/C05ACkg1iLfiJU5Ep61QUkGW8qpdssI0+w=
++golang.org/x/crypto v0.0.0-20191011191535-87dc89f01550/go.mod h1:yigFU9vqHzYiE8UmvKecakEJjdnWj3jj499lnFckfCI=
++golang.org/x/crypto v0.33.0 h1:IOBPskki6Lysi0lo9qQvbxiQ+FvsCC/YWOecCHAixus=
++golang.org/x/crypto v0.33.0/go.mod h1:bVdXmD7IV/4GdElGPozy6U7lWdRXA4qyRVGJV57uQ5M=
++golang.org/x/crypto v0.58.0 h1:COkYLr4k7nDI4r6QtMML2AfzeIswWHAJthLS6K/M/54=
++golang.org/x/crypto v0.58.0/go.mod h1:Xh+kl5A+M0gMiWDytH2Hhr5Z7WbNCpv/eB/EFgfSk+w=
++golang.org/x/crypto v0.58.1-0.20261009181718-2f1f834330b2 h1:zGDaB+/Mus2mScKvZ23k+W9NAUbP56sNM9SptgvWI5A=
++golang.org/x/crypto v0.58.1-0.20261009181718-2f1f834330b2/go.mod h1:Xh+kl5A+M0gMiWDytH2Hhr5Z7WbNCpv/eB/EFgfSk+w=
++golang.org/x/crypto v0.60.0 h1:ZZMKc4TJTB73XU6H3cfAlI5bOWTnn47DUwAop52Vv/I=
++golang.org/x/crypto v0.60.0/go.mod h1:NhOHI5RBk/SM9yMD4GtHS6kNo+dnvAWYDXffMinM6+U=
++golang.org/x/exp v0.0.0-20240904232852-e7e105dedf7e h1:I88y4caeGeuDQxgdoFPUq097j7kNfw6uvuiNxUBfcBk=
++golang.org/x/exp v0.0.0-20240904232852-e7e105dedf7e/go.mod h1:akd2r19cwCdwSwWeIdzYQGa/EZZyqcOdwWiwj5L5eKQ=
++golang.org/x/lint v0.0.0-20200302205851-738671d3881b/go.mod h1:3xt1FjdF8hUf6vQPIChWIBhFzV8gjjsPE/fR3IyQdNY=
++golang.org/x/mod v0.1.1-0.20191105210325-c90efee705ee/go.mod h1:QqPTAvyqsEbceGzBzNggFXnrqF1CaUcvgkdR5Ot7KZg=
++golang.org/x/mod v0.20.0 h1:utOm6MM3R3dnawAiJgn0y+xvuYRsm1RKM/4giyfDgV0=
++golang.org/x/mod v0.20.0/go.mod h1:hTbmBsO62+eylJbnUtE2MGJUyE7QWk4xUqPFrRgJ+7c=
++golang.org/x/mod v0.41.0 h1:qJmnOUb4YB+FsEuM3HcWucdZASCPGhsX6uljO6pog0c=
++golang.org/x/mod v0.41.0/go.mod h1:Ek9pY8RKWXwsWvd3rQiHYtMqkjSUV+s1Rj7j4H5Ur6o=
++golang.org/x/mod v0.42.0 h1:ICeL3t2L30ljSPHHxDnR4fqVcBt/zR2zJAb9juavmQg=
++golang.org/x/mod v0.42.0/go.mod h1:u5fzIrRInkL8MaO1cbRkUHT64v303YIT5KEqpNr7jRs=
++golang.org/x/net v0.0.0-20190404232315-eb5bcb51f2a3/go.mod h1:t9HGtf8HONx5eT2rtn7q6eTqICYqUVnKs3thJo3Qplg=
++golang.org/x/net v0.0.0-20190620200207-3b0461eec859/go.mod h1:z5CRVTTTmAJ677TzLLGU+0bjPO0LkuOLi4/5GtJWs/s=
++golang.org/x/net v0.35.0 h1:T5GQRQb2y08kTAByq9L4/bz8cipCdA8FbRTXewonqY8=
++golang.org/x/net v0.35.0/go.mod h1:EglIi67kWsHKlRzzVMUD93VMSWGFOMSZgxFjparz1Qk=
++golang.org/x/net v0.62.0 h1:18ELalfM5+XNRwzM2nYqXsZQ9ByS1uhj2O/U7+5jqRY=
++golang.org/x/net v0.62.0/go.mod h1:WgDCOTH8iwtB66T4/GfI94AHo/hhdb7Hah9NDseQfiI=
++golang.org/x/net v0.64.0 h1:53ifrhEzp+ONK30skBCpjs0ucZyn/eIpWUhqQQjrFNM=
++golang.org/x/net v0.64.0/go.mod h1:gOcQcV4PHo2QhD63hJ2d6hB5KrznRWNqYXmFsfIVSWc=
++golang.org/x/sync v0.0.0-20190423024810-112230192c58/go.mod h1:RxMgew5VJxzue5/jJTE5uejpjVlOe/izrB70Jof72aM=
++golang.org/x/sync v0.11.0 h1:GGz8+XQP4FvTTrjZPzNKTMFtSXH80RAzG+5ghFPgK9w=
++golang.org/x/sync v0.11.0/go.mod h1:Czt+wKu1gCyEFDUtn0jG5QVvpJ6rzVqr5aXyt9drQfk=
++golang.org/x/sync v0.24.0 h1:iqiDrGoDgyuvAKrhLQthUEzU/R378N78gXbBjxed7oA=
++golang.org/x/sync v0.24.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
++golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=
++golang.org/x/sync v0.25.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
++golang.org/x/sys v0.0.0-20190215142949-d0b11bdaac8a/go.mod h1:STP8DvDyc/dI5b8T5hshtkjS+E42TnysNCUPdjciGhY=
++golang.org/x/sys v0.0.0-20190412213103-97732733099d/go.mod h1:h1NjWce9XRLGQEsW7wpKNCjG9DtNlClVuFLEZdDNbEs=
++golang.org/x/sys v0.0.0-20190606203320-7fc4e5ec1444/go.mod h1:h1NjWce9XRLGQEsW7wpKNCjG9DtNlClVuFLEZdDNbEs=
++golang.org/x/sys v0.0.0-20190804053845-51ab0e2deafa/go.mod h1:h1NjWce9XRLGQEsW7wpKNCjG9DtNlClVuFLEZdDNbEs=
++golang.org/x/sys v0.0.0-20200217220822-9197077df867/go.mod h1:h1NjWce9XRLGQEsW7wpKNCjG9DtNlClVuFLEZdDNbEs=
++golang.org/x/sys v0.0.0-20220622161953-175b2fd9d664/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
++golang.org/x/sys v0.1.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
++golang.org/x/sys v0.5.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
++golang.org/x/sys v0.6.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
++golang.org/x/sys v0.30.0 h1:QjkSwP/36a20jFYWkSue1YwXzLmsV5Gfq7Eiy72C1uc=
++golang.org/x/sys v0.30.0/go.mod h1:/VUhepiaJMQUp4+oa/7Zr1D23ma6VTLIYjOOTFZPUcA=
++golang.org/x/sys v0.49.0 h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=
++golang.org/x/sys v0.49.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
++golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
++golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
++golang.org/x/term v0.29.0 h1:L6pJp37ocefwRRtYPKSWOWzOtWSxVajvz2ldH/xi3iU=
++golang.org/x/term v0.29.0/go.mod h1:6bl4lRlvVuDgSf3179VpIxBF0o10JUpXWOnI7nErv7s=
++golang.org/x/term v0.47.0 h1:cpyOwQkr2Nzxe2p6KnrTG7Ei2wtzjsuSjhpXXepZ/BM=
++golang.org/x/term v0.47.0/go.mod h1:efAfAuG6RKABvg1ArGebRkvX6LXul14SM67o2e4mUCY=
++golang.org/x/term v0.48.0 h1:G6UU1eiSB8nl3DzeUGt7Mg+2SctI8tPS6Z5/mBt6cOk=
++golang.org/x/term v0.48.0/go.mod h1:BRDLHCZr2SUjIeBHHpRyQeC9xzSAVbzY2rvKgafnHf4=
++golang.org/x/text v0.3.0/go.mod h1:NqM8EUOU14njkJ3fqMW+pc6Ldnwhi/IjpwHt7yyuwOQ=
++golang.org/x/text v0.22.0 h1:bofq7m3/HAFvbF51jz3Q9wLg3jkvSPuiZu/pD1XwgtM=
++golang.org/x/text v0.22.0/go.mod h1:YRoo4H8PVmsu+E3Ou7cqLVH8oXWIHVoX0jqUWALQhfY=
++golang.org/x/text v0.43.0 h1:1QivrlhwAsnMOcqgOdl9my7s9OyZl8O5/UGUTJVXoWc=
++golang.org/x/text v0.43.0/go.mod h1:hbSIYA/amXcRXTFSZqh8tWHEoqRvvbKPJ2uz/KU+a+s=
++golang.org/x/text v0.44.0 h1:YItdp/mQNGnsmrgpcdA5yQ3bnRxCfo/Tj/iByGW9GGo=
++golang.org/x/text v0.44.0/go.mod h1:S4FR1waQ9LbjQTls97SyRjDaUUVkaM+cXwwuG/G+MwY=
++golang.org/x/time v0.10.0 h1:3usCWA8tQn0L8+hFJQNgzpWbd89begxN66o1Ojdn5L4=
++golang.org/x/time v0.10.0/go.mod h1:3BpzKBy/shNhVucY/MWOyx10tF3SFh9QdLuxbVysPQM=
++golang.org/x/tools v0.0.0-20200130002326-2f3ba24bd6e7/go.mod h1:TB2adYChydJhpapKDTa4BR/hXlZSLoq2Wpct/0txZ28=
++golang.org/x/tools v0.24.0 h1:J1shsA93PJUEVaUSaay7UXAyE8aimq3GW0pjlolpa24=
++golang.org/x/tools v0.24.0/go.mod h1:YhNqVBIfWHdzvTLs0d8LCuMhkKUgSUKldakyV7W/WDQ=
++golang.org/x/tools v0.51.0 h1:k4Xc/1Om9jwkBJBo4NVLMSARBoWtK10mx+W5BnXCeAI=
++golang.org/x/tools v0.51.0/go.mod h1:9eEncMayCV6zRMGhR5eZEC2iBx98qWcF1HZ9Z7wJOoA=
++golang.org/x/tools v0.52.0 h1:ryxg4U63oaUYk7uOLTF37n43f4qgtGvqV4Ioit1BaEs=
++golang.org/x/tools v0.52.0/go.mod h1:ItcP5UNaVGG+Yc4eIYmaFLNJ4soEopkx5Y2d4lcEurs=
++golang.org/x/xerrors v0.0.0-20191011141410-1b5146add898/go.mod h1:I/5z698sn9Ka8TeJc9MKroUUfqBBauWjQqLJ2OPfmY0=
++gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
++gopkg.in/yaml.v3 v3.0.0-20200313102051-9f266ea9e77c/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
++gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
++software.sslmate.com/src/go-pkcs12 v0.4.0 h1:H2g08FrTvSFKUj+D309j1DPfk5APnIdAQAB8aEykJ5k=
++software.sslmate.com/src/go-pkcs12 v0.4.0/go.mod h1:Qiz0EyvDRJjjxGyUQa2cCNZn/wMyzrRJ/qcDXOQazLI=
+diff --git a/common/structure/structure.go b/common/structure/structure.go
+index 1bce1516..0322164c 100644
+--- a/common/structure/structure.go
++++ b/common/structure/structure.go
+@@ -366,7 +366,7 @@ func (d *Decoder) decodeMapFromMap(name string, dataVal reflect.Value, val refle
+ 	val.Set(valMap)
+ 
+ 	if len(errors) > 0 {
+-		return fmt.Errorf(strings.Join(errors, ","))
++		return fmt.Errorf("%s", strings.Join(errors, ","))
+ 	}
+ 
+ 	return nil
+@@ -592,7 +592,7 @@ func (d *Decoder) decodeStructFromMap(name string, dataVal, val reflect.Value) e
+ 	}
+ 
+ 	if len(errors) > 0 {
+-		return fmt.Errorf(strings.Join(errors, ","))
++		return fmt.Errorf("%s", strings.Join(errors, ","))
+ 	}
+ 
+ 	return nil
+diff --git a/component/mtidentity/backend.go b/component/mtidentity/backend.go
+new file mode 100644
+index 00000000..ee579dba
+--- /dev/null
++++ b/component/mtidentity/backend.go
+@@ -0,0 +1,21 @@
++// SPDX-License-Identifier: GPL-3.0-only
++package mtidentity
++
++import (
++	"context"
++	"net"
++)
++
++// SocketBackend is borrowed from the official outbound. It deliberately does
++// not expose Close, credentials, state storage or a server constructor.
++type SocketBackend interface {
++	Listen(network, addr string) (net.Listener, error)
++	ListenPacket(network, addr string) (net.PacketConn, error)
++}
++
++// InboundOwner is an actual runtime object, not merely a matching name/path.
++// Only the outbound owns the backend and its lifetime.
++type InboundOwner interface {
++	Name() string
++	MTInboundBackend(context.Context) (SocketBackend, error)
++}
+diff --git a/component/mtidentity/forward.go b/component/mtidentity/forward.go
+new file mode 100644
+index 00000000..e4307606
+--- /dev/null
++++ b/component/mtidentity/forward.go
+@@ -0,0 +1,360 @@
++// SPDX-License-Identifier: GPL-3.0-only
++package mtidentity
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"io"
++	"net"
++	"net/netip"
++	"strconv"
++	"sync"
++	"time"
++)
++
++// Forward carries an explicit Tailnet port. Desktop mappings use a numeric
++// DIRECT loopback target, which is revalidated at the socket boundary.
++type Forward struct {
++	Network string
++	Listen  uint16
++	Target  string
++	route   *forwardRoute
++}
++
++type forwardRoute struct {
++	tcp func(context.Context, net.Listener) error
++	udp func(context.Context, net.PacketConn) error
++}
++
++// NewRoutedTCPForward keeps socket ownership in RunForwards while the
++// configured inbound adapter supplies its own validated TCP route.
++func NewRoutedTCPForward(port uint16, serve func(context.Context, net.Listener) error) Forward {
++	return Forward{Network: "tcp", Listen: port, route: &forwardRoute{tcp: serve}}
++}
++
++// NewRoutedUDPForward supplies the route for each independently bound address.
++func NewRoutedUDPForward(port uint16, serve func(context.Context, net.PacketConn) error) Forward {
++	return Forward{Network: "udp", Listen: port, route: &forwardRoute{udp: serve}}
++}
++
++type forwardIPs interface {
++	TailscaleIPs() (netip.Addr, netip.Addr)
++}
++type forwardSocket struct {
++	f   Forward
++	tcp net.Listener
++	udp net.PacketConn
++}
++
++const forwardLimit = 128
++const udpIdle = 60 * time.Second
++
++var ErrTailnetAddressChanged = errors.New("tailnet address changed; rebind required")
++
++func (s forwardSocket) close() {
++	if s.tcp != nil {
++		_ = s.tcp.Close()
++	}
++	if s.udp != nil {
++		_ = s.udp.Close()
++	}
++}
++
++// RunForwards owns the borrowed listening sockets, never the backend itself.
++// All configured sockets must bind before serving. On failure/cancel, drain all
++// owned connections before the controller retires the official outbound.
++func RunForwards(ctx context.Context, b SocketBackend, fs []Forward, ready func()) error {
++	return runForwards(ctx, b, fs, ready, 2*time.Second)
++}
++
++func runForwards(ctx context.Context, b SocketBackend, fs []Forward, ready func(), pollInterval time.Duration) error {
++	if len(fs) == 0 {
++		return errors.New("no forwards")
++	}
++	seen := map[string]bool{}
++	for _, f := range fs {
++		k := f.Network + ":" + strconv.Itoa(int(f.Listen))
++		if f.Listen == 0 || (f.Network != "tcp" && f.Network != "udp") || seen[k] || !f.validDestination() {
++			return errors.New("invalid or duplicate forward")
++		}
++		seen[k] = true
++	}
++	ipb, hasIPs := b.(forwardIPs)
++	var v4, v6 netip.Addr
++	if hasIPs {
++		v4, v6 = ipb.TailscaleIPs()
++	}
++	var sockets []forwardSocket
++	var closeOnce sync.Once
++	closeSockets := func() {
++		closeOnce.Do(func() {
++			for _, s := range sockets {
++				s.close()
++			}
++		})
++	}
++	defer closeSockets()
++	for _, f := range fs {
++		if e := ctx.Err(); e != nil {
++			return e
++		}
++		port := strconv.Itoa(int(f.Listen))
++		if f.Network == "tcp" {
++			l, e := b.Listen("tcp", ":"+port)
++			if e != nil {
++				return fmt.Errorf("tcp bind %d: %w", f.Listen, e)
++			}
++			if l == nil {
++				return errors.New("nil tcp listener")
++			}
++			sockets = append(sockets, forwardSocket{f: f, tcp: l})
++		} else {
++			if !hasIPs {
++				return errors.New("backend has no tailnet IP capability")
++			}
++			count := 0
++			for _, ip := range []netip.Addr{v4, v6} {
++				if !ip.IsValid() || ip.IsUnspecified() || ip.IsLoopback() {
++					continue
++				}
++				network := "udp6"
++				if ip.Is4() {
++					network = "udp4"
++				}
++				if e := ctx.Err(); e != nil {
++					return e
++				}
++				pc, e := b.ListenPacket(network, net.JoinHostPort(ip.String(), port))
++				if e != nil {
++					return fmt.Errorf("udp bind %d: %w", f.Listen, e)
++				}
++				if pc == nil {
++					return errors.New("nil udp socket")
++				}
++				sockets = append(sockets, forwardSocket{f: f, udp: pc})
++				count++
++			}
++			if count == 0 {
++				return errors.New("no tailnet IP for UDP")
++			}
++		}
++	}
++	if e := ctx.Err(); e != nil {
++		return e
++	}
++	run, cancel := context.WithCancel(ctx)
++	defer cancel()
++	var wg sync.WaitGroup
++	errs := make(chan error, len(sockets))
++	for _, s := range sockets {
++		wg.Add(1)
++		go func(s forwardSocket) {
++			defer wg.Done()
++			errs <- s.serve(run)
++		}(s)
++	}
++	if ready != nil {
++		ready()
++	}
++	var e error
++	var ticks <-chan time.Time
++	if hasIPs {
++		ticker := time.NewTicker(pollInterval)
++		defer ticker.Stop()
++		ticks = ticker.C
++	}
++	// Check continuously, including address loss. The controller retries after
++	// all old sockets/sessions drain; it borrows the same existing owner.
++wait:
++	for {
++		select {
++		case <-ctx.Done():
++			e = ctx.Err()
++			break wait
++		case e = <-errs:
++			break wait
++		case <-ticks:
++			now4, now6 := ipb.TailscaleIPs()
++			if now4 != v4 || now6 != v6 {
++				e = ErrTailnetAddressChanged
++				break wait
++			}
++		}
++	}
++	cancel()
++	closeSockets()
++	wg.Wait()
++	return e
++}
++
++func (f Forward) validDestination() bool {
++	if f.route != nil {
++		switch f.Network {
++		case "tcp":
++			return f.route.tcp != nil
++		case "udp":
++			return f.route.udp != nil
++		}
++		return false
++	}
++	addr, err := netip.ParseAddrPort(f.Target)
++	return err == nil && addr.Addr() == netip.AddrFrom4([4]byte{127, 0, 0, 1}) && addr.Port() != 0
++}
++
++func (s forwardSocket) serve(ctx context.Context) error {
++	if s.tcp != nil {
++		if s.f.route != nil {
++			return s.f.route.tcp(ctx, s.tcp)
++		}
++		return serveTCP(ctx, s.tcp, s.f.Target)
++	}
++	if s.f.route != nil {
++		return s.f.route.udp(ctx, s.udp)
++	}
++	return serveUDP(ctx, s.udp, s.f.Target, udpIdle)
++}
++
++func serveTCP(ctx context.Context, l net.Listener, target string) error {
++	var wg sync.WaitGroup
++	slots := make(chan struct{}, forwardLimit)
++	run, cancel := context.WithCancel(ctx)
++	defer func() { cancel(); wg.Wait() }()
++	for {
++		c, e := l.Accept()
++		if e != nil {
++			return e
++		}
++		select {
++		case slots <- struct{}{}:
++		default:
++			_ = c.Close()
++			continue
++		}
++		wg.Add(1)
++		go func() { defer wg.Done(); defer func() { <-slots }(); relayTCP(run, c, target) }()
++	}
++}
++func relayTCP(ctx context.Context, src net.Conn, target string) {
++	defer src.Close()
++	stop := context.AfterFunc(ctx, func() { _ = src.Close() })
++	defer stop()
++	dst, e := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp4", target)
++	if e != nil {
++		return
++	}
++	defer dst.Close()
++	stopDst := context.AfterFunc(ctx, func() { _ = dst.Close() })
++	defer stopDst()
++	var wg sync.WaitGroup
++	wg.Add(2)
++	copyHalf := func(to, from net.Conn) {
++		defer wg.Done()
++		_, e := io.Copy(to, from)
++		if e != nil {
++			_ = to.Close()
++			_ = from.Close()
++			return
++		}
++		if c, ok := to.(interface{ CloseWrite() error }); ok {
++			if c.CloseWrite() == nil {
++				return
++			}
++		}
++		_ = to.Close()
++	}
++	go copyHalf(dst, src)
++	go copyHalf(src, dst)
++	wg.Wait()
++}
++
++type udpPeer struct {
++	conn net.Conn
++	peer net.Addr
++	last time.Time
++}
++
++// One connected loopback socket per peer preserves reply routing and datagrams.
++// Bounded sessions and idle expiry prevent unbounded resource retention.
++func serveUDP(ctx context.Context, pc net.PacketConn, target string, idle time.Duration) error {
++	run, cancel := context.WithCancel(ctx)
++	var mu sync.Mutex
++	peers := map[string]*udpPeer{}
++	var wg sync.WaitGroup
++	defer func() {
++		cancel()
++		mu.Lock()
++		for _, p := range peers {
++			_ = p.conn.Close()
++		}
++		mu.Unlock()
++		wg.Wait()
++	}()
++	buf := make([]byte, 65535)
++	for {
++		n, addr, e := pc.ReadFrom(buf)
++		if e != nil {
++			return e
++		}
++		if addr == nil {
++			continue
++		}
++		key := addr.Network() + "|" + addr.String()
++		mu.Lock()
++		p := peers[key]
++		if p == nil && len(peers) < forwardLimit {
++			// Numeric IPv4 loopback; no name lookup, proxy routing or LAN listener.
++			conn, e := (&net.Dialer{Timeout: time.Second}).DialContext(run, "udp4", target)
++			if e == nil {
++				p = &udpPeer{conn: conn, peer: addr, last: time.Now()}
++				peers[key] = p
++				wg.Add(1)
++				go func(key string, p *udpPeer) {
++					defer wg.Done()
++					defer func() {
++						mu.Lock()
++						if peers[key] == p {
++							delete(peers, key)
++						}
++						mu.Unlock()
++						_ = p.conn.Close()
++					}()
++					reply := make([]byte, 65535)
++					for {
++						mu.Lock()
++						deadline := p.last.Add(idle)
++						mu.Unlock()
++						_ = p.conn.SetReadDeadline(deadline)
++						n, e := p.conn.Read(reply)
++						if e != nil {
++							if ne, ok := e.(net.Error); ok && ne.Timeout() {
++								mu.Lock()
++								fresh := time.Since(p.last) < idle
++								mu.Unlock()
++								if fresh && run.Err() == nil {
++									continue
++								}
++							}
++							return
++						}
++						mu.Lock()
++						p.last = time.Now()
++						mu.Unlock()
++						if _, e = pc.WriteTo(reply[:n], p.peer); e != nil {
++							return
++						}
++					}
++				}(key, p)
++			}
++		}
++		if p != nil {
++			p.last = time.Now()
++			_ = p.conn.SetWriteDeadline(time.Now().Add(time.Second))
++			_, e = p.conn.Write(buf[:n])
++			if e != nil {
++				_ = p.conn.Close()
++			}
++		}
++		mu.Unlock()
++	}
++}
+diff --git a/component/mtidentity/forward_address_test.go b/component/mtidentity/forward_address_test.go
+new file mode 100644
+index 00000000..64a42f3a
+--- /dev/null
++++ b/component/mtidentity/forward_address_test.go
+@@ -0,0 +1,67 @@
++// SPDX-License-Identifier: GPL-3.0-only
++package mtidentity
++
++import (
++	"context"
++	"errors"
++	"net/netip"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++type changingIPBackend struct {
++	forwardTestBackend
++	ip atomic.Value // netip.Addr
++}
++
++func (b *changingIPBackend) TailscaleIPs() (netip.Addr, netip.Addr) {
++	return b.ip.Load().(netip.Addr), netip.Addr{}
++}
++
++func TestMTAddressRecovery(t *testing.T) {
++	for _, mode := range []string{"address_change", "address_loss"} {
++		t.Run(mode, func(t *testing.T) {
++			b := &changingIPBackend{}
++			old := netip.MustParseAddr("100.64.0.1")
++			next := netip.MustParseAddr("100.64.0.2")
++			b.ip.Store(old)
++			fs := []Forward{{Network: "udp", Listen: 18080, Target: udpEcho(t)}}
++			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
++			defer cancel()
++			done := make(chan error, 1)
++			ready := make(chan struct{})
++			go func() { done <- runForwards(ctx, b, fs, func() { close(ready) }, 10*time.Millisecond) }()
++			select {
++			case <-ready:
++			case err := <-done:
++				t.Fatal(err)
++			case <-ctx.Done():
++				t.Fatal(ctx.Err())
++			}
++			if mode == "address_loss" {
++				b.ip.Store(netip.Addr{})
++			} else {
++				b.ip.Store(next)
++			}
++			select {
++			case err := <-done:
++				if !errors.Is(err, ErrTailnetAddressChanged) {
++					t.Fatal(err)
++				}
++			case <-ctx.Done():
++				t.Fatal(ctx.Err())
++			}
++			if err := b.udp[0].SetReadDeadline(time.Now()); err == nil {
++				t.Fatal("old UDP socket still open")
++			}
++			// Controller retries the same owner; demonstrate a new bind with current IP.
++			b.ip.Store(next)
++			c, d := openForwards(t, b, fs)
++			if got := b.addresses[len(b.addresses)-1]; got != "udp4/100.64.0.2:18080" {
++				t.Fatal(got)
++			}
++			waitForwardDone(t, c, d)
++		})
++	}
++}
+diff --git a/component/mtidentity/forward_test.go b/component/mtidentity/forward_test.go
+new file mode 100644
+index 00000000..490aa49f
+--- /dev/null
++++ b/component/mtidentity/forward_test.go
+@@ -0,0 +1,292 @@
++// SPDX-License-Identifier: GPL-3.0-only
++package mtidentity
++
++import (
++	"bytes"
++	"context"
++	"errors"
++	"io"
++	"net"
++	"net/netip"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++type forwardTestBackend struct {
++	tcp           []net.Listener
++	udp           []net.PacketConn
++	addresses     []string
++	failAt, calls int
++	noIP          bool
++}
++
++func (b *forwardTestBackend) TailscaleIPs() (netip.Addr, netip.Addr) {
++	if b.noIP {
++		return netip.Addr{}, netip.Addr{}
++	}
++	return netip.MustParseAddr("100.64.0.1"), netip.MustParseAddr("fd7a:115c:a1e0::1")
++}
++func (b *forwardTestBackend) Listen(n, a string) (net.Listener, error) {
++	b.calls++
++	b.addresses = append(b.addresses, n+"/"+a)
++	if b.calls == b.failAt {
++		return nil, errors.New("bind failure")
++	}
++	l, e := net.Listen("tcp4", "127.0.0.1:0")
++	if e == nil {
++		b.tcp = append(b.tcp, l)
++	}
++	return l, e
++}
++func (b *forwardTestBackend) ListenPacket(n, a string) (net.PacketConn, error) {
++	b.calls++
++	b.addresses = append(b.addresses, n+"/"+a)
++	if b.calls == b.failAt {
++		return nil, errors.New("bind failure")
++	}
++	p, e := net.ListenPacket("udp4", "127.0.0.1:0")
++	if e == nil {
++		b.udp = append(b.udp, p)
++	}
++	return p, e
++}
++func tcpEcho(t *testing.T) string {
++	t.Helper()
++	l, e := net.Listen("tcp4", "127.0.0.1:0")
++	if e != nil {
++		t.Fatal(e)
++	}
++	t.Cleanup(func() { l.Close() })
++	go func() {
++		for {
++			c, e := l.Accept()
++			if e != nil {
++				return
++			}
++			go func() { defer c.Close(); io.Copy(c, c) }()
++		}
++	}()
++	return l.Addr().String()
++}
++func udpEcho(t *testing.T) string {
++	t.Helper()
++	p, e := net.ListenPacket("udp4", "127.0.0.1:0")
++	if e != nil {
++		t.Fatal(e)
++	}
++	t.Cleanup(func() { p.Close() })
++	go func() {
++		b := make([]byte, 65535)
++		for {
++			n, a, e := p.ReadFrom(b)
++			if e != nil {
++				return
++			}
++			p.WriteTo(b[:n], a)
++		}
++	}()
++	return p.LocalAddr().String()
++}
++func openForwards(t *testing.T, b SocketBackend, f []Forward) (context.CancelFunc, <-chan error) {
++	t.Helper()
++	ctx, cancel := context.WithCancel(context.Background())
++	done := make(chan error, 1)
++	ready := make(chan struct{})
++	go func() { done <- RunForwards(ctx, b, f, func() { close(ready) }) }()
++	t.Cleanup(cancel)
++	select {
++	case <-ready:
++	case e := <-done:
++		t.Fatal(e)
++	case <-time.After(3 * time.Second):
++		t.Fatal("startup timeout")
++	}
++	return cancel, done
++}
++func waitForwardDone(t *testing.T, c context.CancelFunc, d <-chan error) {
++	t.Helper()
++	c()
++	select {
++	case <-d:
++	case <-time.After(3 * time.Second):
++		t.Fatal("shutdown timeout")
++	}
++}
++func exchangeTCP(t *testing.T, a string, p []byte) {
++	t.Helper()
++	c, e := net.DialTimeout("tcp4", a, time.Second)
++	if e != nil {
++		t.Fatal(e)
++	}
++	defer c.Close()
++	c.SetDeadline(time.Now().Add(2 * time.Second))
++	if _, e = c.Write(p); e != nil {
++		t.Fatal(e)
++	}
++	if e = c.(*net.TCPConn).CloseWrite(); e != nil {
++		t.Fatal(e)
++	}
++	got, e := io.ReadAll(c)
++	if e != nil || !bytes.Equal(got, p) {
++		t.Fatalf("tcp mismatch %q %v", got, e)
++	}
++}
++func exchangeUDP(t *testing.T, a string, p []byte) {
++	t.Helper()
++	c, e := net.Dial("udp4", a)
++	if e != nil {
++		t.Fatal(e)
++	}
++	defer c.Close()
++	c.SetDeadline(time.Now().Add(2 * time.Second))
++	if _, e = c.Write(p); e != nil {
++		t.Fatal(e)
++	}
++	got := make([]byte, 65535)
++	n, e := c.Read(got)
++	if e != nil || !bytes.Equal(got[:n], p) {
++		t.Fatalf("udp mismatch %v %v", n, e)
++	}
++}
++func TestMTForward(t *testing.T) {
++	t.Run("multiport_tcp_udp", func(t *testing.T) {
++		b := &forwardTestBackend{}
++		tc, ud := tcpEcho(t), udpEcho(t)
++		c, d := openForwards(t, b, []Forward{{Network: "tcp", Listen: 5555, Target: tc}, {Network: "tcp", Listen: 8080, Target: tc}, {Network: "udp", Listen: 5555, Target: ud}})
++		defer waitForwardDone(t, c, d)
++		if len(b.tcp) != 2 || len(b.udp) != 2 || b.addresses[2] != "udp4/100.64.0.1:5555" || b.addresses[3] != "udp6/[fd7a:115c:a1e0::1]:5555" {
++			t.Fatal(b.addresses)
++		}
++		for _, l := range b.tcp {
++			exchangeTCP(t, l.Addr().String(), []byte("tcp payload"))
++		}
++		for _, p := range b.udp {
++			exchangeUDP(t, p.LocalAddr().String(), []byte("udp payload"))
++			exchangeUDP(t, p.LocalAddr().String(), nil)
++		}
++	})
++	t.Run("reject_non_loopback", func(t *testing.T) {
++		b := &forwardTestBackend{}
++		if RunForwards(context.Background(), b, []Forward{{Network: "tcp", Listen: 5555, Target: "192.168.1.1:22"}}, nil) == nil || b.calls != 0 {
++			t.Fatal("unsafe target accepted")
++		}
++	})
++	t.Run("reject_duplicate", func(t *testing.T) {
++		b := &forwardTestBackend{}
++		f := Forward{Network: "tcp", Listen: 5555, Target: "127.0.0.1:1"}
++		if RunForwards(context.Background(), b, []Forward{f, f}, nil) == nil || b.calls != 0 {
++			t.Fatal("duplicate accepted")
++		}
++	})
++	t.Run("rollback_partial_bind", func(t *testing.T) {
++		b := &forwardTestBackend{failAt: 3}
++		e := RunForwards(context.Background(), b, []Forward{{Network: "tcp", Listen: 5555, Target: "127.0.0.1:1"}, {Network: "udp", Listen: 5555, Target: "127.0.0.1:1"}}, nil)
++		if e == nil || len(b.tcp) != 1 || len(b.udp) != 1 {
++			t.Fatal(e)
++		}
++		if _, e = b.tcp[0].Accept(); !errors.Is(e, net.ErrClosed) {
++			t.Fatal(e)
++		}
++		if _, _, e = b.udp[0].ReadFrom(make([]byte, 1)); !errors.Is(e, net.ErrClosed) {
++			t.Fatal(e)
++		}
++	})
++	t.Run("udp_requires_ip", func(t *testing.T) {
++		b := &forwardTestBackend{noIP: true}
++		if RunForwards(context.Background(), b, []Forward{{Network: "udp", Listen: 5555, Target: "127.0.0.1:1"}}, nil) == nil || b.calls != 0 {
++			t.Fatal("missing IP accepted")
++		}
++	})
++	t.Run("cancel_active", func(t *testing.T) {
++		b := &forwardTestBackend{}
++		cancel, done := openForwards(t, b, []Forward{{Network: "tcp", Listen: 5555, Target: tcpEcho(t)}, {Network: "udp", Listen: 5555, Target: udpEcho(t)}})
++		c, e := net.Dial("tcp4", b.tcp[0].Addr().String())
++		if e != nil {
++			t.Fatal(e)
++		}
++		defer c.Close()
++		c.SetDeadline(time.Now().Add(2 * time.Second))
++		c.Write([]byte("x"))
++		got := make([]byte, 1)
++		if _, e = io.ReadFull(c, got); e != nil {
++			t.Fatal(e)
++		}
++		exchangeUDP(t, b.udp[0].LocalAddr().String(), []byte("active"))
++		waitForwardDone(t, cancel, done)
++		if _, e = c.Read(got); e == nil {
++			t.Fatal("active TCP survived")
++		}
++		if _, _, e = b.udp[0].ReadFrom(got); !errors.Is(e, net.ErrClosed) {
++			t.Fatal(e)
++		}
++	})
++	t.Run("udp_peer_isolation", func(t *testing.T) {
++		p, e := net.ListenPacket("udp4", "127.0.0.1:0")
++		if e != nil {
++			t.Fatal(e)
++		}
++		defer p.Close()
++		targets := make(chan string, 2)
++		go func() {
++			buf := make([]byte, 16)
++			for i := 0; i < 2; i++ {
++				n, a, e := p.ReadFrom(buf)
++				if e != nil {
++					return
++				}
++				targets <- a.String()
++				p.WriteTo(buf[:n], a)
++			}
++		}()
++		b := &forwardTestBackend{}
++		cancel, done := openForwards(t, b, []Forward{{Network: "udp", Listen: 5555, Target: p.LocalAddr().String()}})
++		defer waitForwardDone(t, cancel, done)
++		a := b.udp[0].LocalAddr().String()
++		c1, e := net.Dial("udp4", a)
++		if e != nil {
++			t.Fatal(e)
++		}
++		defer c1.Close()
++		c2, e := net.Dial("udp4", a)
++		if e != nil {
++			t.Fatal(e)
++		}
++		defer c2.Close()
++		for i, c := range []net.Conn{c1, c2} {
++			c.SetDeadline(time.Now().Add(2 * time.Second))
++			c.Write([]byte{byte(i)})
++			v := make([]byte, 1)
++			if _, e = c.Read(v); e != nil || v[0] != byte(i) {
++				t.Fatal("peer misroute", e)
++			}
++		}
++		if <-targets == <-targets {
++			t.Fatal("peers share session")
++		}
++	})
++	t.Run("controller_retry_reload", func(t *testing.T) {
++		c, events := testRuntime(t)
++		b := &forwardTestBackend{failAt: 1}
++		p := t.TempDir()
++		a := &runtimeTestOwner{name: "old", path: p, probe: func(context.Context) (SocketBackend, error) { return b, nil }}
++		var closed atomic.Bool
++		a.closeFn = func() error {
++			if len(b.tcp) == 1 {
++				_, e := b.tcp[0].Accept()
++				closed.Store(errors.Is(e, net.ErrClosed))
++			}
++			return nil
++		}
++		f := []Forward{{Network: "tcp", Listen: 5555, Target: tcpEcho(t)}}
++		c.PrepareWithForwards([]RuntimeGeneration{{a, true}}, map[RuntimeOwner][]Forward{a: f})()
++		waitEvent(t, events, "old", "forward-retry")
++		waitEvent(t, events, "old", "forwarding")
++		next := &runtimeTestOwner{name: "new", path: p}
++		c.Prepare([]RuntimeGeneration{{next, true}})()
++		waitEvent(t, events, "new", "ready")
++		if !closed.Load() {
++			t.Fatal("retired before socket closed")
++		}
++	})
++}
+diff --git a/component/mtidentity/lifecycle.go b/component/mtidentity/lifecycle.go
+new file mode 100644
+index 00000000..fd599e3c
+--- /dev/null
++++ b/component/mtidentity/lifecycle.go
+@@ -0,0 +1,166 @@
++// SPDX-License-Identifier: GPL-3.0-only
++package mtidentity
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"io"
++	"os"
++	"path/filepath"
++	"runtime"
++	"strings"
++	"sync"
++)
++
++var ErrStateBusy = errors.New("tailscale state directory already owned")
++var ErrOwnerClosed = errors.New("tailscale state owner closed")
++
++// A process-local exclusion guard. It is intentionally not a global registry
++// of servers: ownership remains with the official outbound. The map holds no
++// owner references, so it cannot keep an official auto-close finalizer alive.
++var stateOwners = struct {
++	sync.Mutex
++	keys map[string]io.Closer
++}{keys: make(map[string]io.Closer)}
++
++// physicalStateKey resolves existing symlinks/junctions and canonicalizes
++// missing suffixes without creating directories. The path must remain stable
++// while owned. The platform lease additionally excludes cooperating processes.
++func physicalStateKey(path string) (string, error) {
++	if path == "" {
++		return "", errors.New("empty tailscale state path")
++	}
++	abs, err := filepath.Abs(path)
++	if err != nil {
++		return "", err
++	}
++	current := abs
++	var suffix []string
++	for {
++		_, err = os.Lstat(current)
++		if err == nil {
++			break
++		}
++		if !os.IsNotExist(err) {
++			return "", err
++		}
++		parent := filepath.Dir(current)
++		if parent == current {
++			return "", err
++		}
++		suffix = append(suffix, filepath.Base(current))
++		current = parent
++	}
++	real, err := filepath.EvalSymlinks(current)
++	if err != nil {
++		return "", err
++	}
++	info, err := os.Stat(real)
++	if err != nil {
++		return "", err
++	}
++	if !info.IsDir() {
++		return "", errors.New("tailscale state ancestor is not a directory")
++	}
++	for i := len(suffix) - 1; i >= 0; i-- {
++		real = filepath.Join(real, suffix[i])
++	}
++	real = filepath.Clean(real)
++	if runtime.GOOS == "windows" {
++		real = strings.ToLower(real)
++	}
++	return real, nil
++}
++
++// StateLifecycle serializes Start and Close for one generation. A busy path
++// does not consume the start attempt. Actual startup failures remain sticky,
++// and retain ownership until a successful close. A close error quarantines
++// the path rather than allowing an uncertain second owner.
++// Zero value is usable. Never copy after first use.
++type StateLifecycle struct {
++	mu                 sync.Mutex
++	key                string
++	attempted, closed  bool
++	startErr, closeErr error
++}
++
++func (s *StateLifecycle) Start(ctx context.Context, path string, start func() error) error {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.closed {
++		return ErrOwnerClosed
++	}
++	if err := ctx.Err(); err != nil {
++		return err
++	}
++	if s.attempted {
++		return s.startErr
++	}
++	key, err := physicalStateKey(path)
++	if err != nil {
++		return fmt.Errorf("tailscale state path: %w", err)
++	}
++	stateOwners.Lock()
++	if _, ok := stateOwners.keys[key]; ok {
++		stateOwners.Unlock()
++		return ErrStateBusy
++	}
++	// Reserve the local key while opening the nonblocking OS lease.
++	stateOwners.keys[key] = nil
++	stateOwners.Unlock()
++	lease, err := acquireStateFile(key)
++	if err != nil {
++		stateOwners.Lock()
++		delete(stateOwners.keys, key)
++		stateOwners.Unlock()
++		return err
++	}
++	stateOwners.Lock()
++	stateOwners.keys[key] = lease // retain even after failed Close or owner GC
++	stateOwners.Unlock()
++	if err := ctx.Err(); err != nil {
++		if releaseErr := closeStateLease(key); releaseErr != nil {
++			s.key = key
++			s.closed = true
++			s.closeErr = releaseErr
++			return errors.Join(err, releaseErr)
++		}
++		return err
++	}
++	s.key = key
++	s.attempted = true
++	s.startErr = start()
++	return s.startErr
++}
++
++func (s *StateLifecycle) Close(closeOwner func() error) error {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.closed {
++		return s.closeErr
++	}
++	s.closed = true
++	s.closeErr = closeOwner()
++	if s.closeErr == nil && s.key != "" {
++		s.closeErr = closeStateLease(s.key)
++		if s.closeErr == nil {
++			s.key = ""
++		}
++	}
++	return s.closeErr
++}
++
++// Never unlink the lock file. On Unix unlinking a held inode would permit a
++// second lock on a replacement inode. Windows denies competing opens/deletes.
++func closeStateLease(key string) error {
++	stateOwners.Lock()
++	defer stateOwners.Unlock()
++	if lease := stateOwners.keys[key]; lease != nil {
++		if err := lease.Close(); err != nil {
++			return err
++		}
++	}
++	delete(stateOwners.keys, key)
++	return nil
++}
+diff --git a/component/mtidentity/lifecycle_test.go b/component/mtidentity/lifecycle_test.go
+new file mode 100644
+index 00000000..a6ae5e68
+--- /dev/null
++++ b/component/mtidentity/lifecycle_test.go
+@@ -0,0 +1,187 @@
++// SPDX-License-Identifier: GPL-3.0-only
++package mtidentity
++
++import (
++	"context"
++	"errors"
++	"os"
++	"path/filepath"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++func TestStateLifecycle(t *testing.T) {
++	ctx := context.Background()
++	ok := func() error { return nil }
++	t.Run("exclusive_and_retry", func(t *testing.T) {
++		dir := filepath.Join(t.TempDir(), "state")
++		var a, b StateLifecycle
++		defer a.Close(ok)
++		defer b.Close(ok)
++		if err := a.Start(ctx, dir, ok); err != nil {
++			t.Fatal(err)
++		}
++		if err := b.Start(ctx, dir, func() error { t.Error("second owner started"); return nil }); !errors.Is(err, ErrStateBusy) {
++			t.Fatalf("busy: %v", err)
++		}
++		if err := a.Close(ok); err != nil {
++			t.Fatal(err)
++		}
++		if err := b.Start(ctx, dir, ok); err != nil {
++			t.Fatal(err)
++		}
++	})
++	t.Run("start_once", func(t *testing.T) {
++		var a StateLifecycle
++		dir := t.TempDir()
++		defer a.Close(ok)
++		n := 0
++		start := func() error { n++; return nil }
++		for i := 0; i < 3; i++ {
++			if err := a.Start(ctx, dir, start); err != nil {
++				t.Fatal(err)
++			}
++		}
++		if n != 1 {
++			t.Fatalf("starts=%d", n)
++		}
++	})
++	t.Run("failed_start_retains_lease", func(t *testing.T) {
++		var a, b StateLifecycle
++		dir := t.TempDir()
++		defer a.Close(ok)
++		defer b.Close(ok)
++		want := errors.New("synthetic start failure")
++		if err := a.Start(ctx, dir, func() error { return want }); !errors.Is(err, want) {
++			t.Fatal(err)
++		}
++		if err := a.Start(ctx, dir, ok); !errors.Is(err, want) {
++			t.Fatal("sticky failure lost", err)
++		}
++		if err := b.Start(ctx, dir, ok); !errors.Is(err, ErrStateBusy) {
++			t.Fatal(err)
++		}
++		if err := a.Close(ok); err != nil {
++			t.Fatal(err)
++		}
++		if err := b.Start(ctx, dir, ok); err != nil {
++			t.Fatal(err)
++		}
++	})
++	t.Run("cancelled_or_closed_never_starts", func(t *testing.T) {
++		var a StateLifecycle
++		dir := t.TempDir()
++		c, cancel := context.WithCancel(ctx)
++		cancel()
++		bad := func() error { t.Error("unexpected start"); return nil }
++		if err := a.Start(c, dir, bad); !errors.Is(err, context.Canceled) {
++			t.Fatal(err)
++		}
++		if err := a.Close(ok); err != nil {
++			t.Fatal(err)
++		}
++		if err := a.Start(ctx, dir, bad); !errors.Is(err, ErrOwnerClosed) {
++			t.Fatal(err)
++		}
++	})
++	t.Run("close_waits_for_start", func(t *testing.T) {
++		var a, b StateLifecycle
++		dir := t.TempDir()
++		defer b.Close(ok)
++		entered := make(chan struct{})
++		release := make(chan struct{})
++		done := make(chan error, 1)
++		closed := make(chan error, 1)
++		var running atomic.Bool
++		go func() {
++			done <- a.Start(ctx, dir, func() error { running.Store(true); close(entered); <-release; running.Store(false); return nil })
++		}()
++		<-entered
++		go func() {
++			closed <- a.Close(func() error {
++				if running.Load() {
++					t.Error("overlap")
++				}
++				return nil
++			})
++		}()
++		select {
++		case <-closed:
++			t.Error("closed while start running")
++		case <-time.After(20 * time.Millisecond):
++		}
++		if err := b.Start(ctx, dir, ok); !errors.Is(err, ErrStateBusy) {
++			t.Error(err)
++		}
++		close(release)
++		if err := <-done; err != nil {
++			t.Fatal(err)
++		}
++		if err := <-closed; err != nil {
++			t.Fatal(err)
++		}
++		if err := b.Start(ctx, dir, ok); err != nil {
++			t.Fatal(err)
++		}
++	})
++	t.Run("close_failure_quarantines", func(t *testing.T) {
++		var a, b StateLifecycle
++		dir := t.TempDir()
++		defer b.Close(ok)
++		if err := a.Start(ctx, dir, ok); err != nil {
++			t.Fatal(err)
++		}
++		t.Cleanup(func() {
++			if err := closeStateLease(a.key); err != nil {
++				t.Error(err)
++			}
++		}) // test-only cleanup after asserting quarantine
++		want := errors.New("synthetic close failure")
++		n := 0
++		for i := 0; i < 2; i++ {
++			if err := a.Close(func() error { n++; return want }); !errors.Is(err, want) {
++				t.Fatal(err)
++			}
++		}
++		if n != 1 {
++			t.Fatal(n)
++		}
++		if err := b.Start(ctx, dir, ok); !errors.Is(err, ErrStateBusy) {
++			t.Fatal(err)
++		}
++	})
++	t.Run("physical_alias", func(t *testing.T) {
++		root := t.TempDir()
++		real := filepath.Join(root, "real")
++		alias := filepath.Join(root, "alias")
++		if err := os.Mkdir(real, 0700); err != nil {
++			t.Fatal(err)
++		}
++		// Windows symlink creation can require Developer Mode. Always test the
++		// physical canonical path; the symlink branch is separately logged.
++		if err := os.Symlink(real, alias); err != nil {
++			t.Logf("symlink unavailable: %v", err)
++			alias = real
++		}
++		var a, b StateLifecycle
++		defer a.Close(ok)
++		defer b.Close(ok)
++		if err := a.Start(ctx, filepath.Join(real, "missing", "state"), ok); err != nil {
++			t.Fatal(err)
++		}
++		if err := b.Start(ctx, filepath.Join(alias, "missing", "state"), ok); !errors.Is(err, ErrStateBusy) {
++			t.Fatal(err)
++		}
++	})
++	t.Run("file_not_directory", func(t *testing.T) {
++		var a StateLifecycle
++		dir := filepath.Join(t.TempDir(), "file")
++		if err := os.WriteFile(dir, []byte("x"), 0600); err != nil {
++			t.Fatal(err)
++		}
++		if err := a.Start(ctx, dir, func() error { t.Error("started on file"); return nil }); err == nil {
++			t.Fatal("file accepted")
++		}
++	})
++}
+diff --git a/component/mtidentity/pair.go b/component/mtidentity/pair.go
+new file mode 100644
+index 00000000..5ee3ddbb
+--- /dev/null
++++ b/component/mtidentity/pair.go
+@@ -0,0 +1,73 @@
++// SPDX-License-Identifier: GPL-3.0-only
++// Package mtidentity contains side-effect-free pairing logic. It owns no server.
++package mtidentity
++
++import "fmt"
++
++type Owner struct{ Name, Hostname, StateDir string }
++type Port struct {
++	Network string
++	Listen  uint16
++}
++type Listener struct {
++	Name, Hostname, StateDir string
++	Ports                    []Port
++}
++type Resolve func(string) (string, error)
++
++// Match binds each listener to exactly one explicit outbound. No credentials or server objects enter this API.
++func Match(owners []Owner, listeners []Listener, resolve Resolve) (map[string]string, error) {
++	result := make(map[string]string)
++	if len(listeners) == 0 {
++		return result, nil
++	}
++	if resolve == nil {
++		return nil, fmt.Errorf("tailscale state directory resolver unavailable")
++	}
++	byDir := make(map[string][]Owner)
++	for _, o := range owners {
++		dir, err := resolve(o.StateDir)
++		if err != nil || dir == "" {
++			return nil, fmt.Errorf("tailscale outbound state directory is invalid")
++		}
++		byDir[dir] = append(byDir[dir], o)
++	}
++	ports := make(map[string]map[Port]bool)
++	for _, l := range listeners {
++		if _, ok := result[l.Name]; ok {
++			return nil, fmt.Errorf("tailscale duplicate listener name")
++		}
++		dir, err := resolve(l.StateDir)
++		if err != nil || dir == "" {
++			return nil, fmt.Errorf("tailscale listener state directory is invalid")
++		}
++		choices := byDir[dir]
++		if len(choices) == 0 {
++			return nil, fmt.Errorf("tailscale listener has no matching outbound")
++		}
++		if len(choices) != 1 {
++			return nil, fmt.Errorf("tailscale state directory has multiple outbounds")
++		}
++		o := choices[0]
++		if o.Hostname == "" || l.Hostname != o.Hostname {
++			return nil, fmt.Errorf("tailscale listener hostname mismatch with outbound")
++		}
++		if o.Name == "" || l.Name == "" {
++			return nil, fmt.Errorf("tailscale identity requires nonempty names")
++		}
++		if ports[dir] == nil {
++			ports[dir] = make(map[Port]bool)
++		}
++		for _, p := range l.Ports {
++			if p.Listen == 0 || (p.Network != "tcp" && p.Network != "udp") {
++				return nil, fmt.Errorf("tailscale invalid forwarding port")
++			}
++			if ports[dir][p] {
++				return nil, fmt.Errorf("tailscale duplicate %s listen port %d across listeners", p.Network, p.Listen)
++			}
++			ports[dir][p] = true
++		}
++		result[l.Name] = o.Name
++	}
++	return result, nil
++}
+diff --git a/component/mtidentity/pair_test.go b/component/mtidentity/pair_test.go
+new file mode 100644
+index 00000000..6e98a9ef
+--- /dev/null
++++ b/component/mtidentity/pair_test.go
+@@ -0,0 +1,54 @@
++// SPDX-License-Identifier: GPL-3.0-only
++package mtidentity
++
++import (
++	"errors"
++	"reflect"
++	"strings"
++	"testing"
++)
++
++func TestMatch(t *testing.T) {
++	owner := Owner{Name: "out", Hostname: "node", StateDir: "state"}
++	listener := Listener{Name: "in", Hostname: "node", StateDir: "state", Ports: []Port{{"tcp", 5555}, {"udp", 5555}}}
++	resolve := func(s string) (string, error) {
++		if s == "unsafe" {
++			return "", errors.New("unsafe path")
++		}
++		return strings.TrimPrefix(s, "./"), nil
++	}
++	tests := []struct {
++		name      string
++		owners    []Owner
++		listeners []Listener
++		want      map[string]string
++		err       string
++	}{
++		{"no_listener", nil, nil, map[string]string{}, ""},
++		{"one_owner", []Owner{owner}, []Listener{listener}, map[string]string{"in": "out"}, ""},
++		{"relative_alias", []Owner{owner}, []Listener{{Name: "in", Hostname: "node", StateDir: "./state"}}, map[string]string{"in": "out"}, ""},
++		{"no_owner", nil, []Listener{listener}, nil, "no matching outbound"},
++		{"different_dir", []Owner{owner}, []Listener{{Name: "in", Hostname: "node", StateDir: "other"}}, nil, "no matching outbound"},
++		{"different_host", []Owner{owner}, []Listener{{Name: "in", Hostname: "other", StateDir: "state"}}, nil, "hostname mismatch"},
++		{"duplicate_owner", []Owner{owner, {Name: "other", Hostname: "node", StateDir: "./state"}}, []Listener{listener}, nil, "multiple outbounds"},
++		{"unsafe", []Owner{owner}, []Listener{{Name: "in", Hostname: "node", StateDir: "unsafe"}}, nil, "state directory"},
++		{"distinct_ports", []Owner{owner}, []Listener{listener, {Name: "in2", Hostname: "node", StateDir: "state", Ports: []Port{{"tcp", 8080}}}}, map[string]string{"in": "out", "in2": "out"}, ""},
++		{"duplicate_port", []Owner{owner}, []Listener{listener, {Name: "in2", Hostname: "node", StateDir: "state", Ports: []Port{{"tcp", 5555}}}}, nil, "duplicate tcp listen port"},
++		{"duplicate_listener", []Owner{owner}, []Listener{listener, {Name: "in", Hostname: "node", StateDir: "state"}}, nil, "duplicate listener name"},
++		{"distinct_identities", []Owner{owner, {Name: "out2", Hostname: "node2", StateDir: "other"}}, []Listener{listener, {Name: "in2", Hostname: "node2", StateDir: "other", Ports: []Port{{"tcp", 5555}}}}, map[string]string{"in": "out", "in2": "out2"}, ""},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			got, err := Match(tt.owners, tt.listeners, resolve)
++			if tt.err != "" {
++				if err == nil || !strings.Contains(err.Error(), tt.err) {
++					t.Fatalf("want %q; got %v", tt.err, err)
++				}
++				return
++			}
++			if err != nil || !reflect.DeepEqual(got, tt.want) {
++				t.Fatalf("got %v, %v; want %v", got, err, tt.want)
++			}
++		})
++	}
++}
+diff --git a/component/mtidentity/runtime.go b/component/mtidentity/runtime.go
+new file mode 100644
+index 00000000..e6cd49a2
+--- /dev/null
++++ b/component/mtidentity/runtime.go
+@@ -0,0 +1,220 @@
++// SPDX-License-Identifier: GPL-3.0-only
++package mtidentity
++
++import (
++	"context"
++	"errors"
++	"sync"
++	"time"
++)
++
++// ErrGenerationFailed indicates the upstream once-only start or backend-init
++// failed. A new parsed generation is required; do not spin on a dead server.
++var ErrGenerationFailed = errors.New("tailscale owner generation failed; reload required")
++
++// RuntimeOwner is the retained official auto-close wrapper, not a raw server.
++// Only the controller may retire a generation; borrowed sockets cannot close it.
++type RuntimeOwner interface {
++	InboundOwner
++	MTStatePath() string
++	Close() error
++}
++
++type RuntimeGeneration struct {
++	Owner RuntimeOwner
++	Warm  bool
++}
++type RuntimeEvent struct{ Name, State string }
++type runtimeWorker struct {
++	cancel context.CancelFunc
++	done   chan struct{}
++}
++type runtimeEntry struct {
++	warm   bool
++	worker *runtimeWorker
++}
++
++// RuntimeController schedules readiness outside ApplyConfig. It holds current
++// explicit outbound wrappers, but starts only those paired with MT listeners.
++// It never constructs a server; it owns borrowed socket lifetime. All retired generations and
++// cancelled readiness/forwarding attempts must settle before the new readiness starts.
++// Observer must be fast and must not call back into the controller.
++type RuntimeController struct {
++	mu                    sync.Mutex
++	active                map[RuntimeOwner]runtimeEntry
++	pending               []<-chan struct{}
++	initial, max, attempt time.Duration
++	observe               func(RuntimeEvent)
++}
++
++func NewRuntimeController(initial, max, attempt time.Duration, observe func(RuntimeEvent)) *RuntimeController {
++	if initial <= 0 || max < initial || attempt <= 0 {
++		panic("invalid runtime timing")
++	}
++	return &RuntimeController{active: make(map[RuntimeOwner]runtimeEntry), initial: initial, max: max, attempt: attempt, observe: observe}
++}
++func (c *RuntimeController) emit(o RuntimeOwner, state string) {
++	if c.observe != nil {
++		c.observe(RuntimeEvent{Name: o.Name(), State: state})
++	}
++}
++func waitRuntime(ctx context.Context, pending []<-chan struct{}) error {
++	for _, done := range pending {
++		select {
++		case <-done:
++		case <-ctx.Done():
++			return ctx.Err()
++		}
++	}
++	return ctx.Err()
++}
++func (c *RuntimeController) poll(ctx context.Context, o RuntimeOwner, forwards []Forward) {
++	delay := c.initial
++	for ctx.Err() == nil {
++		call, cancel := context.WithTimeout(ctx, c.attempt)
++		backend, err := o.MTInboundBackend(call)
++		callErr := call.Err()
++		cancel()
++		if ctx.Err() != nil {
++			return
++		}
++		if err == nil && callErr == nil && backend != nil {
++			c.emit(o, "ready")
++			if len(forwards) == 0 {
++				return
++			}
++			_ = RunForwards(ctx, backend, forwards, func() { c.emit(o, "forwarding") })
++			if ctx.Err() != nil {
++				return
++			}
++			c.emit(o, "forward-retry")
++		}
++		if errors.Is(err, ErrGenerationFailed) || errors.Is(err, ErrOwnerClosed) || (errors.Is(err, context.Canceled) && callErr == nil) {
++			c.emit(o, "generation-failed")
++			return
++		}
++		c.emit(o, "waiting")
++		timer := time.NewTimer(delay)
++		select {
++		case <-ctx.Done():
++			timer.Stop()
++			return
++		case <-timer.C:
++		}
++		if delay < c.max {
++			if delay > c.max/2 {
++				delay = c.max
++			} else {
++				delay *= 2
++			}
++		}
++	}
++}
++
++// Prepare cancels old readiness attempts immediately. Retirement is asynchronous
++// and retains the original auto-close owner until Close returns. The returned
++// idempotent activation callback must run only after the new core is Running.
++// A later Prepare cancels even an earlier not-yet-activated generation.
++// Only the explicit top-level Tailscale owners are passed by the executor.
++func (c *RuntimeController) Prepare(next []RuntimeGeneration) func() {
++	return c.PrepareWithForwards(next, nil)
++}
++
++// PrepareWithForwards uses the same generation barrier for borrowed sockets.
++func (c *RuntimeController) PrepareWithForwards(next []RuntimeGeneration, forwards map[RuntimeOwner][]Forward) func() {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	wanted := make(map[RuntimeOwner]runtimeEntry)
++	warmKeys := make(map[string]bool)
++	for _, g := range next {
++		if g.Owner == nil {
++			continue
++		}
++		e := wanted[g.Owner]
++		e.warm = e.warm || g.Warm
++		wanted[g.Owner] = e
++		if g.Warm {
++			if key, err := physicalStateKey(g.Owner.MTStatePath()); err == nil {
++				warmKeys[key] = true
++			}
++		}
++	}
++	// Preserve outstanding barriers across rapid reloads; never wait under mu.
++	outstanding := c.pending[:0]
++	for _, done := range c.pending {
++		select {
++		case <-done:
++		default:
++			outstanding = append(outstanding, done)
++		}
++	}
++	c.pending = outstanding
++	for o, old := range c.active {
++		if old.worker != nil {
++			old.worker.cancel()
++			c.pending = append(c.pending, old.worker.done)
++		}
++		if _, retained := wanted[o]; retained {
++			continue
++		}
++		retire := old.warm
++		if !retire && len(warmKeys) > 0 {
++			if key, err := physicalStateKey(o.MTStatePath()); err == nil {
++				retire = warmKeys[key]
++			}
++		}
++		if retire {
++			done := make(chan struct{})
++			c.pending = append(c.pending, done)
++			go func(owner RuntimeOwner, worker *runtimeWorker) {
++				defer close(done)
++				// Cancelled probes must return before closing their backend.
++				if worker != nil {
++					<-worker.done
++				}
++				if err := owner.Close(); err != nil {
++					c.emit(owner, "close-failed")
++				} else {
++					c.emit(owner, "retired")
++				}
++			}(o, old.worker)
++		}
++	}
++	barrier := append([]<-chan struct{}(nil), c.pending...)
++	activate := make(chan struct{})
++	for owner, e := range wanted {
++		if e.warm {
++			ctx, cancel := context.WithCancel(context.Background())
++			done := make(chan struct{})
++			e.worker = &runtimeWorker{cancel: cancel, done: done}
++			wanted[owner] = e
++			fs := append([]Forward(nil), forwards[owner]...)
++			go func(o RuntimeOwner) {
++				defer close(done)
++				select {
++				case <-activate:
++				case <-ctx.Done():
++					return
++				}
++				if waitRuntime(ctx, barrier) != nil {
++					return
++				}
++				c.poll(ctx, o, fs)
++			}(owner)
++		}
++	}
++	c.active = wanted
++	var once sync.Once
++	return func() { once.Do(func() { close(activate) }) }
++}
++
++// Shutdown cancels paired workers and retires paired owners. Upstream Start is
++// not context-cancellable, so the caller can bound its wait. No unsafe forced
++// close or release of an occupied state path is performed on timeout.
++func (c *RuntimeController) Shutdown(ctx context.Context) error {
++	c.Prepare(nil)()
++	c.mu.Lock()
++	pending := append([]<-chan struct{}(nil), c.pending...)
++	c.mu.Unlock()
++	return waitRuntime(ctx, pending)
++}
+diff --git a/component/mtidentity/runtime_test.go b/component/mtidentity/runtime_test.go
+new file mode 100644
+index 00000000..aebeb85d
+--- /dev/null
++++ b/component/mtidentity/runtime_test.go
+@@ -0,0 +1,270 @@
++// SPDX-License-Identifier: GPL-3.0-only
++package mtidentity
++
++import (
++	"context"
++	"errors"
++	"net"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++type runtimeTestBackend struct{}
++
++func (runtimeTestBackend) Listen(string, string) (net.Listener, error) {
++	return nil, errors.New("no network in test")
++}
++func (runtimeTestBackend) ListenPacket(string, string) (net.PacketConn, error) {
++	return nil, errors.New("no network in test")
++}
++
++type runtimeTestOwner struct {
++	name, path    string
++	calls, closes atomic.Int32
++	probe         func(context.Context) (SocketBackend, error)
++	closeFn       func() error
++}
++
++func (o *runtimeTestOwner) Name() string        { return o.name }
++func (o *runtimeTestOwner) MTStatePath() string { return o.path }
++func (o *runtimeTestOwner) MTInboundBackend(ctx context.Context) (SocketBackend, error) {
++	o.calls.Add(1)
++	if o.probe != nil {
++		return o.probe(ctx)
++	}
++	return runtimeTestBackend{}, nil
++}
++func (o *runtimeTestOwner) Close() error {
++	o.closes.Add(1)
++	if o.closeFn != nil {
++		return o.closeFn()
++	}
++	return nil
++}
++func waitEvent(t *testing.T, events <-chan RuntimeEvent, name string, state string) {
++	t.Helper()
++	timer := time.NewTimer(3 * time.Second)
++	defer timer.Stop()
++	for {
++		select {
++		case e := <-events:
++			if e.Name == name && e.State == state {
++				return
++			}
++		case <-timer.C:
++			t.Fatalf("missing %s/%s", name, state)
++		}
++	}
++}
++func testRuntime(t *testing.T) (*RuntimeController, chan RuntimeEvent) {
++	t.Helper()
++	events := make(chan RuntimeEvent, 128)
++	c := NewRuntimeController(5*time.Millisecond, 20*time.Millisecond, 100*time.Millisecond, func(e RuntimeEvent) { events <- e })
++	t.Cleanup(func() {
++		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
++		defer cancel()
++		if err := c.Shutdown(ctx); err != nil {
++			t.Error(err)
++		}
++	})
++	return c, events
++}
++func TestRuntimeController(t *testing.T) {
++	t.Run("activation_barrier", func(t *testing.T) {
++		c, e := testRuntime(t)
++		o := &runtimeTestOwner{name: "a", path: t.TempDir()}
++		activate := c.Prepare([]RuntimeGeneration{{Owner: o, Warm: true}})
++		time.Sleep(20 * time.Millisecond)
++		if o.calls.Load() != 0 {
++			t.Fatal("started before activation")
++		}
++		activate()
++		activate()
++		waitEvent(t, e, "a", "ready")
++		if o.calls.Load() != 1 {
++			t.Fatal("duplicate start")
++		}
++	})
++	t.Run("transient_retry", func(t *testing.T) {
++		c, e := testRuntime(t)
++		o := &runtimeTestOwner{name: "a", path: t.TempDir()}
++		o.probe = func(context.Context) (SocketBackend, error) {
++			switch o.calls.Load() {
++			case 1:
++				return nil, ErrStateBusy
++			case 2:
++				return nil, errors.New("not ready")
++			default:
++				return runtimeTestBackend{}, nil
++			}
++		}
++		c.Prepare([]RuntimeGeneration{{o, true}})()
++		waitEvent(t, e, "a", "ready")
++		if o.calls.Load() != 3 {
++			t.Fatal(o.calls.Load())
++		}
++	})
++	t.Run("sticky_failure_reload", func(t *testing.T) {
++		c, e := testRuntime(t)
++		p := t.TempDir()
++		a := &runtimeTestOwner{name: "old", path: p, probe: func(context.Context) (SocketBackend, error) { return nil, ErrGenerationFailed }}
++		c.Prepare([]RuntimeGeneration{{a, true}})()
++		waitEvent(t, e, "old", "generation-failed")
++		time.Sleep(40 * time.Millisecond)
++		if a.calls.Load() != 1 {
++			t.Fatal("sticky failure retried")
++		}
++		b := &runtimeTestOwner{name: "new", path: p}
++		c.Prepare([]RuntimeGeneration{{b, true}})()
++		waitEvent(t, e, "new", "ready")
++		if a.closes.Load() != 1 {
++			t.Fatal("old not retired")
++		}
++	})
++	t.Run("reload_waits_for_retirement", func(t *testing.T) {
++		c, e := testRuntime(t)
++		p := t.TempDir()
++		release := make(chan struct{})
++		entered := make(chan struct{})
++		a := &runtimeTestOwner{name: "old", path: p, closeFn: func() error { close(entered); <-release; return nil }}
++		c.Prepare([]RuntimeGeneration{{a, true}})()
++		waitEvent(t, e, "old", "ready")
++		b := &runtimeTestOwner{name: "new", path: p}
++		c.Prepare([]RuntimeGeneration{{b, true}})()
++		select {
++		case <-entered:
++		case <-time.After(time.Second):
++			t.Fatal("close not started")
++		}
++		time.Sleep(20 * time.Millisecond)
++		if b.calls.Load() != 0 {
++			close(release)
++			t.Fatal("new owner started before close")
++		}
++		close(release)
++		waitEvent(t, e, "new", "ready")
++	})
++	t.Run("rapid_reload_cancels_stale", func(t *testing.T) {
++		c, e := testRuntime(t)
++		p := t.TempDir()
++		a := &runtimeTestOwner{name: "old", path: p}
++		stale := c.Prepare([]RuntimeGeneration{{a, true}})
++		b := &runtimeTestOwner{name: "new", path: p}
++		c.Prepare([]RuntimeGeneration{{b, true}})()
++		stale()
++		waitEvent(t, e, "new", "ready")
++		if a.calls.Load() != 0 || a.closes.Load() != 1 {
++			t.Fatal("stale generation ran")
++		}
++	})
++	t.Run("retained_owner_not_closed", func(t *testing.T) {
++		c, e := testRuntime(t)
++		a := &runtimeTestOwner{name: "a", path: t.TempDir()}
++		c.Prepare([]RuntimeGeneration{{a, true}, {a, true}})()
++		waitEvent(t, e, "a", "ready")
++		c.Prepare([]RuntimeGeneration{{a, false}})()
++		time.Sleep(20 * time.Millisecond)
++		if a.closes.Load() != 0 || a.calls.Load() != 1 {
++			t.Fatal("retained owner changed")
++		}
++	})
++	t.Run("standalone_unchanged", func(t *testing.T) {
++		c, _ := testRuntime(t)
++		a := &runtimeTestOwner{name: "a", path: t.TempDir()}
++		c.Prepare([]RuntimeGeneration{{a, false}})()
++		c.Prepare(nil)()
++		time.Sleep(20 * time.Millisecond)
++		if a.calls.Load() != 0 || a.closes.Load() != 0 {
++			t.Fatal("standalone changed")
++		}
++	})
++	t.Run("standalone_to_paired", func(t *testing.T) {
++		c, e := testRuntime(t)
++		p := t.TempDir()
++		a := &runtimeTestOwner{name: "a", path: p}
++		c.Prepare([]RuntimeGeneration{{a, false}})()
++		b := &runtimeTestOwner{name: "b", path: p}
++		c.Prepare([]RuntimeGeneration{{b, true}})()
++		waitEvent(t, e, "b", "ready")
++		if a.calls.Load() != 0 || a.closes.Load() != 1 {
++			t.Fatal("old standalone not retired")
++		}
++	})
++	t.Run("shutdown_cancels_probe", func(t *testing.T) {
++		c, _ := testRuntime(t)
++		entered := make(chan struct{})
++		a := &runtimeTestOwner{name: "a", path: t.TempDir(), probe: func(ctx context.Context) (SocketBackend, error) { close(entered); <-ctx.Done(); return nil, ctx.Err() }}
++		c.Prepare([]RuntimeGeneration{{a, true}})()
++		select {
++		case <-entered:
++		case <-time.After(time.Second):
++			t.Fatal("not started")
++		}
++		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
++		defer cancel()
++		if err := c.Shutdown(ctx); err != nil || a.closes.Load() != 1 {
++			t.Fatal(err)
++		}
++	})
++	t.Run("attempt_timeout_retries", func(t *testing.T) {
++		c, e := testRuntime(t)
++		a := &runtimeTestOwner{name: "a", path: t.TempDir()}
++		a.probe = func(ctx context.Context) (SocketBackend, error) {
++			if a.calls.Load() == 1 {
++				<-ctx.Done()
++				return nil, ctx.Err()
++			}
++			return runtimeTestBackend{}, nil
++		}
++		c.Prepare([]RuntimeGeneration{{a, true}})()
++		waitEvent(t, e, "a", "ready")
++		if a.calls.Load() != 2 {
++			t.Fatal(a.calls.Load())
++		}
++	})
++	t.Run("retire_after_probe_returns", func(t *testing.T) {
++		c, e := testRuntime(t)
++		p := t.TempDir()
++		entered := make(chan struct{})
++		exited := make(chan struct{})
++		var raced atomic.Bool
++		a := &runtimeTestOwner{name: "old", path: p, probe: func(ctx context.Context) (SocketBackend, error) {
++			close(entered)
++			<-ctx.Done()
++			time.Sleep(10 * time.Millisecond)
++			close(exited)
++			return nil, ctx.Err()
++		}, closeFn: func() error {
++			select {
++			case <-exited:
++			default:
++				raced.Store(true)
++			}
++			return nil
++		}}
++		c.Prepare([]RuntimeGeneration{{a, true}})()
++		select {
++		case <-entered:
++		case <-time.After(time.Second):
++			t.Fatal("old not started")
++		}
++		b := &runtimeTestOwner{name: "new", path: p}
++		c.Prepare([]RuntimeGeneration{{b, true}})()
++		waitEvent(t, e, "new", "ready")
++		if raced.Load() || a.closes.Load() != 1 {
++			t.Fatal("close overlapped readiness probe")
++		}
++	})
++	t.Run("owner_cancelled_is_terminal", func(t *testing.T) {
++		c, e := testRuntime(t)
++		a := &runtimeTestOwner{name: "a", path: t.TempDir(), probe: func(context.Context) (SocketBackend, error) { return nil, context.Canceled }}
++		c.Prepare([]RuntimeGeneration{{a, true}})()
++		waitEvent(t, e, "a", "generation-failed")
++		time.Sleep(30 * time.Millisecond)
++		if a.calls.Load() != 1 {
++			t.Fatal("closed owner retried")
++		}
++	})
++
++}
+diff --git a/component/mtidentity/statefile_other.go b/component/mtidentity/statefile_other.go
+new file mode 100644
+index 00000000..f1d19343
+--- /dev/null
++++ b/component/mtidentity/statefile_other.go
+@@ -0,0 +1,10 @@
++//go:build !windows && !linux && !darwin && !freebsd && !openbsd && !netbsd && !dragonfly
++
++// SPDX-License-Identifier: GPL-3.0-only
++package mtidentity
++
++import "io"
++
++// Keep historical process-local protection on other targets until their own
++// platform gates. These targets are not accepted for cross-process protection.
++func acquireStateFile(string) (io.Closer, error) { return nil, nil }
+diff --git a/component/mtidentity/statefile_test.go b/component/mtidentity/statefile_test.go
+new file mode 100644
+index 00000000..137c1f95
+--- /dev/null
++++ b/component/mtidentity/statefile_test.go
+@@ -0,0 +1,121 @@
++//go:build windows || linux
++
++// SPDX-License-Identifier: GPL-3.0-only
++package mtidentity
++
++import (
++	"bufio"
++	"context"
++	"errors"
++	"fmt"
++	"io"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"runtime"
++	"testing"
++	"time"
++)
++
++func TestMTLockChild(t *testing.T) {
++	dir := os.Getenv("JZH_MT_TEST_LOCK_CHILD")
++	if dir == "" {
++		return
++	}
++	var lease StateLifecycle
++	if err := lease.Start(context.Background(), dir, func() error { return nil }); err != nil {
++		t.Fatal(err)
++	}
++	fmt.Println("MT_LOCK_CHILD_READY")
++	_, _ = io.Copy(io.Discard, os.Stdin)
++	if err := lease.Close(func() error { return nil }); err != nil {
++		t.Fatal(err)
++	}
++}
++
++func TestMTProcessStateLock(t *testing.T) {
++	for _, mode := range []string{"normal_exit", "forced_exit", "physical_alias"} {
++		t.Run(mode, func(t *testing.T) {
++			dir := filepath.Join(t.TempDir(), "state")
++			if err := os.Mkdir(dir, 0700); err != nil {
++				t.Fatal(err)
++			}
++			other := dir
++			if mode == "physical_alias" {
++				other = filepath.Join(filepath.Dir(dir), "alias")
++				if runtime.GOOS == "windows" {
++					cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "New-Item -ItemType Junction -Path $env:MT_ALIAS -Target $env:MT_TARGET -ErrorAction Stop | Out-Null")
++					cmd.Env = append(os.Environ(), "MT_ALIAS="+other, "MT_TARGET="+dir)
++					if b, err := cmd.CombinedOutput(); err != nil {
++						t.Fatalf("Junction required: %v %s", err, b)
++					}
++				} else if err := os.Symlink(dir, other); err != nil {
++					t.Fatal(err)
++				}
++				defer os.Remove(other)
++			}
++			exe, err := os.Executable()
++			if err != nil {
++				t.Fatal(err)
++			}
++			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
++			defer cancel()
++			child := exec.CommandContext(ctx, exe, "-test.run=^TestMTLockChild$", "-test.v")
++			child.Env = append(os.Environ(), "JZH_MT_TEST_LOCK_CHILD="+dir)
++			in, err := child.StdinPipe()
++			if err != nil {
++				t.Fatal(err)
++			}
++			out, err := child.StdoutPipe()
++			if err != nil {
++				t.Fatal(err)
++			}
++			child.Stderr = os.Stderr
++			if err := child.Start(); err != nil {
++				t.Fatal(err)
++			}
++			waited := false
++			defer func() {
++				in.Close()
++				if !waited {
++					child.Process.Kill()
++					child.Wait()
++				}
++			}()
++			scan := bufio.NewScanner(out)
++			ready := false
++			for scan.Scan() {
++				if scan.Text() == "MT_LOCK_CHILD_READY" {
++					ready = true
++					break
++				}
++			}
++			if !ready {
++				t.Fatalf("child did not acquire state lock: %v", scan.Err())
++			}
++			var parent StateLifecycle
++			ok := func() error { return nil }
++			defer parent.Close(ok)
++			if err := parent.Start(ctx, other, func() error { t.Error("second process started"); return nil }); !errors.Is(err, ErrStateBusy) {
++				t.Fatalf("expected busy, got %v", err)
++			}
++			if mode == "forced_exit" {
++				if err := child.Process.Kill(); err != nil {
++					t.Fatal(err)
++				}
++			}
++			in.Close()
++			// Drain stdout before Wait as required by StdoutPipe.
++			for scan.Scan() {
++			}
++			err = child.Wait()
++			waited = true
++			if mode != "forced_exit" && err != nil {
++				t.Fatal(err)
++			}
++			if err := parent.Start(ctx, other, ok); err != nil {
++				t.Fatalf("lease not released after child exits: %v", err)
++			}
++		})
++	}
++}
+diff --git a/component/mtidentity/statefile_unix.go b/component/mtidentity/statefile_unix.go
+new file mode 100644
+index 00000000..1ad9e702
+--- /dev/null
++++ b/component/mtidentity/statefile_unix.go
+@@ -0,0 +1,38 @@
++//go:build linux || darwin || freebsd || openbsd || netbsd || dragonfly
++
++// SPDX-License-Identifier: GPL-3.0-only
++package mtidentity
++
++import (
++	"errors"
++	"fmt"
++	"io"
++	"os"
++	"path/filepath"
++	"syscall"
++)
++
++func acquireStateFile(dir string) (io.Closer, error) {
++	if err := os.MkdirAll(dir, 0700); err != nil {
++		return nil, fmt.Errorf("create state directory: %w", err)
++	}
++	path := filepath.Join(dir, ".jzh-mt-owner.lock")
++	fd, err := syscall.Open(path, syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
++	if err != nil {
++		return nil, err
++	}
++	f := os.NewFile(uintptr(fd), path)
++	info, err := f.Stat()
++	if err != nil || !info.Mode().IsRegular() {
++		f.Close()
++		return nil, errors.New("invalid state lock file")
++	}
++	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
++		f.Close()
++		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
++			return nil, ErrStateBusy
++		}
++		return nil, fmt.Errorf("lock state file: %w", err)
++	}
++	return f, nil
++}
+diff --git a/component/mtidentity/statefile_windows.go b/component/mtidentity/statefile_windows.go
+new file mode 100644
+index 00000000..b7637169
+--- /dev/null
++++ b/component/mtidentity/statefile_windows.go
+@@ -0,0 +1,55 @@
++//go:build windows
++
++// SPDX-License-Identifier: GPL-3.0-only
++package mtidentity
++
++import (
++	"errors"
++	"fmt"
++	"io"
++	"os"
++	"path/filepath"
++	"syscall"
++)
++
++// Exclusive, non-inheritable Win32 file handle. Windows releases it on crash.
++// OPEN_ALWAYS preserves the same file across starts; share mode zero prevents
++// a second cooperating process opening or deleting it until the owner closes.
++type windowsStateLease syscall.Handle
++
++func (h windowsStateLease) Close() error { return syscall.CloseHandle(syscall.Handle(h)) }
++func acquireStateFile(dir string) (io.Closer, error) {
++	if err := os.MkdirAll(dir, 0700); err != nil {
++		return nil, fmt.Errorf("create state directory: %w", err)
++	}
++	path := filepath.Join(dir, ".jzh-mt-owner.lock")
++	if st, err := os.Lstat(path); err == nil && !st.Mode().IsRegular() {
++		return nil, errors.New("invalid state lock file")
++	} else if err != nil && !os.IsNotExist(err) {
++		if errors.Is(err, syscall.Errno(32)) || errors.Is(err, syscall.Errno(33)) {
++			return nil, ErrStateBusy
++		}
++		return nil, err
++	}
++	name, err := syscall.UTF16PtrFromString(path)
++	if err != nil {
++		return nil, err
++	}
++	h, err := syscall.CreateFile(name, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil, syscall.OPEN_ALWAYS, syscall.FILE_ATTRIBUTE_NORMAL|0x00200000, 0) // OPEN_REPARSE_POINT
++	if errors.Is(err, syscall.Errno(32)) || errors.Is(err, syscall.Errno(33)) {
++		return nil, ErrStateBusy
++	}
++	if err != nil {
++		return nil, fmt.Errorf("open state lock: %w", err)
++	}
++	var info syscall.ByHandleFileInformation
++	if err := syscall.GetFileInformationByHandle(h, &info); err != nil {
++		syscall.CloseHandle(h)
++		return nil, err
++	}
++	if info.FileAttributes&(syscall.FILE_ATTRIBUTE_DIRECTORY|0x400) != 0 {
++		syscall.CloseHandle(h)
++		return nil, errors.New("state lock is directory or reparse point")
++	}
++	return windowsStateLease(h), nil
++}
+diff --git a/component/trie/ipcidr_trie.go b/component/trie/ipcidr_trie.go
+index ee8659be..a21bda52 100644
+--- a/component/trie/ipcidr_trie.go
++++ b/component/trie/ipcidr_trie.go
+@@ -152,7 +152,7 @@ func addIpv4Cidr(trie *IpCidrTrie, ip net.IP, groupSize int) {
+ 		if !node.hasChild(groupValue) {
+ 			err := node.addChild(groupValue)
+ 			if err != nil {
+-				log.Errorln(err.Error())
++				log.Errorln("%s", err.Error())
+ 			}
+ 		}
+ 
+@@ -197,7 +197,7 @@ func addIpv6Cidr(trie *IpCidrTrie, ip net.IP, groupSize int) {
+ 		if !node.hasChild(groupValue) {
+ 			err := node.addChild(groupValue)
+ 			if err != nil {
+-				log.Errorln(err.Error())
++				log.Errorln("%s", err.Error())
+ 			}
+ 		}
+ 
+diff --git a/config/config.go b/config/config.go
+index 707114a3..6dce3d42 100644
+--- a/config/config.go
++++ b/config/config.go
+@@ -622,6 +622,10 @@ func UnmarshalRawConfig(buf []byte) (*RawConfig, error) {
+ }
+ 
+ func ParseRawConfig(rawCfg *RawConfig) (*Config, error) {
++	mtPairs, err := matchMTIdentity(rawCfg)
++	if err != nil {
++		return nil, err
++	}
+ 	config := &Config{}
+ 	log.Infoln("Start initial configuration in progress") //Segment finished in xxm
+ 	startTime := time.Now()
+@@ -686,6 +690,9 @@ func ParseRawConfig(rawCfg *RawConfig) (*Config, error) {
+ 		return nil, err
+ 	}
+ 	config.Listeners = listeners
++	if err := bindMTIdentity(mtPairs, proxies, listeners); err != nil {
++		return nil, err
++	}
+ 
+ 	log.Infoln("Geodata Loader mode: %s", geodata.LoaderName())
+ 	log.Infoln("Geosite Matcher implementation: %s", geodata.SiteMatcherName())
+diff --git a/config/mt_binding_test.go b/config/mt_binding_test.go
+new file mode 100644
+index 00000000..e72c6d7e
+--- /dev/null
++++ b/config/mt_binding_test.go
+@@ -0,0 +1,99 @@
++//go:build with_gvisor && !no_tailscale
++
++// SPDX-License-Identifier: GPL-3.0-only
++package config
++
++import (
++	"context"
++	"errors"
++	"testing"
++
++	"github.com/metacubex/mihomo/component/mtidentity"
++	C "github.com/metacubex/mihomo/constant"
++)
++
++const mtBindingFixture = `proxies:
++  - name: ts-out
++    type: tailscale
++    hostname: test-node
++    state-dir: tailscale/test-node
++    auth-key: synthetic-test-marker-never-a-real-key
++listeners:
++  - name: ts-in-a
++    type: tailscale
++    hostname: test-node
++    state-dir: ./tailscale/test-node
++    forwards:
++      - {listen: 5555, target: '127.0.0.1:5555', network: tcp, proxy: DIRECT}
++  - name: ts-in-b
++    type: tailscale
++    hostname: test-node
++    state-dir: tailscale/test-node
++    forwards:
++      - {listen: 5555, target: '127.0.0.1:5556', network: udp, proxy: DIRECT}
++rules:
++  - MATCH,DIRECT
++`
++
++func mtBound(t *testing.T, l C.InboundListener) mtidentity.InboundOwner {
++	t.Helper()
++	b, ok := l.(interface {
++		MTBoundOutbound() mtidentity.InboundOwner
++	})
++	if !ok || b.MTBoundOutbound() == nil {
++		t.Fatal("actual outbound not bound")
++	}
++	return b.MTBoundOutbound()
++}
++
++func TestJZHMTBinding(t *testing.T) {
++	// Real config assembly (including the official executor link, not a test stub).
++	// No server startup: the borrowed backend is never invoked with a live context.
++	load := func(t *testing.T) *Config {
++		t.Helper()
++		cfg, err := Parse([]byte(mtBindingFixture))
++		if err != nil {
++			t.Fatal(err)
++		}
++		t.Cleanup(func() { _ = cfg.Proxies["ts-out"].Close() })
++		return cfg
++	}
++	a := load(t)
++	first := mtBound(t, a.Listeners["ts-in-a"])
++	t.Run("shared_actual_outbound", func(t *testing.T) {
++		owner, ok := a.Proxies["ts-out"].Adapter().(mtidentity.InboundOwner)
++		if !ok || owner != first || first != mtBound(t, a.Listeners["ts-in-b"]) {
++			t.Fatal("listeners must use the exact official adapter")
++		}
++	})
++	t.Run("cancelled_backend_no_start", func(t *testing.T) {
++		ctx, cancel := context.WithCancel(context.Background())
++		cancel()
++		backend, err := first.MTInboundBackend(ctx)
++		if backend != nil || !errors.Is(err, context.Canceled) {
++			t.Fatalf("cancelled accessor: %v", err)
++		}
++	})
++	t.Run("reload_generation", func(t *testing.T) {
++		b := load(t)
++		if first == mtBound(t, b.Listeners["ts-in-a"]) {
++			t.Fatal("different parse should produce a different generation")
++		}
++		if a.Listeners["ts-in-a"].Config().Equal(b.Listeners["ts-in-a"].Config()) {
++			t.Fatal("stale owner could survive reload")
++		}
++		if !a.Listeners["ts-in-a"].Config().Equal(a.Listeners["ts-in-a"].Config()) {
++			t.Fatal("same owner config should be equal")
++		}
++	})
++	t.Run("missing_runtime_owner", func(t *testing.T) {
++		if err := bindMTIdentity(map[string]string{"ts-in-a": "absent"}, a.Proxies, a.Listeners); err == nil {
++			t.Fatal("missing owner accepted")
++		}
++	})
++	t.Run("wrong_runtime_owner", func(t *testing.T) {
++		if err := bindMTIdentity(map[string]string{"ts-in-a": "DIRECT"}, a.Proxies, a.Listeners); err == nil {
++			t.Fatal("non-Tailscale owner accepted")
++		}
++	})
++}
+diff --git a/config/mt_identity.go b/config/mt_identity.go
+new file mode 100644
+index 00000000..0d2618b4
+--- /dev/null
++++ b/config/mt_identity.go
+@@ -0,0 +1,111 @@
++//go:build with_gvisor && !no_tailscale
++
++// SPDX-License-Identifier: GPL-3.0-only
++package config
++
++import (
++	"fmt"
++	"github.com/metacubex/mihomo/component/mtidentity"
++	C "github.com/metacubex/mihomo/constant"
++	IN "github.com/metacubex/mihomo/listener/inbound"
++	"path/filepath"
++	"runtime"
++	"strings"
++)
++
++// Validate before outbound construction. The frozen contract uses explicit
++// top-level proxies. With no MT listener, preserve upstream behavior.
++func validateMTIdentity(cfg *RawConfig) error {
++	_, err := matchMTIdentity(cfg)
++	return err
++}
++
++func matchMTIdentity(cfg *RawConfig) (map[string]string, error) {
++	var listeners []mtidentity.Listener
++	for _, m := range cfg.Listeners {
++		if typ, _ := m["type"].(string); typ != "tailscale" {
++			continue
++		}
++		in, err := IN.ParseTailscale(m)
++		if err != nil {
++			return nil, err
++		}
++		o, ok := in.Config().(*IN.TailscaleListenerOption)
++		if !ok {
++			return nil, fmt.Errorf("tailscale listener configuration unavailable")
++		}
++		l := mtidentity.Listener{Name: o.NameStr, Hostname: o.Hostname, StateDir: o.StateDir}
++		for _, p := range o.Forwards {
++			l.Ports = append(l.Ports, mtidentity.Port{Network: p.Network, Listen: p.Listen})
++		}
++		listeners = append(listeners, l)
++	}
++	if len(listeners) == 0 {
++		return nil, nil
++	}
++	var owners []mtidentity.Owner
++	for _, m := range cfg.Proxy {
++		if typ, _ := m["type"].(string); typ != "tailscale" {
++			continue
++		}
++		name, _ := m["name"].(string)
++		host, _ := m["hostname"].(string)
++		state := "tailscale" // official NewTailscale default
++		if v, ok := m["state-dir"]; ok && v != nil {
++			s, ok := v.(string)
++			if !ok {
++				return nil, fmt.Errorf("tailscale outbound state-dir must be a string")
++			}
++			if s != "" {
++				state = s
++			}
++		}
++		owners = append(owners, mtidentity.Owner{Name: name, Hostname: host, StateDir: state})
++	}
++	return mtidentity.Match(owners, listeners, mtIdentityPath)
++}
++
++func mtIdentityPath(raw string) (string, error) {
++	if raw == "" {
++		return "", fmt.Errorf("empty state directory")
++	}
++	resolved := C.Path.Resolve(raw)
++	if !C.Path.IsSafePath(resolved) {
++		return "", fmt.Errorf("unsafe state directory")
++	}
++	abs, err := filepath.Abs(resolved)
++	if err != nil {
++		return "", err
++	}
++	// Lexical normalization, not filesystem alias resolution or runtime ownership.
++	abs = filepath.Clean(abs)
++	if runtime.GOOS == "windows" {
++		abs = strings.ToLower(abs)
++	}
++	return abs, nil
++}
++
++// Bind to the actual adapter created by parseProxies, not another server or
++// a process-global registry. Called before publishing the parsed config.
++func bindMTIdentity(pairs map[string]string, proxies map[string]C.Proxy, listeners map[string]C.InboundListener) error {
++	for listenerName, ownerName := range pairs {
++		p := proxies[ownerName]
++		if p == nil {
++			return fmt.Errorf("tailscale runtime owner missing")
++		}
++		owner, ok := p.Adapter().(mtidentity.InboundOwner)
++		if p.Type() != C.Tailscale || !ok || owner == nil {
++			return fmt.Errorf("tailscale runtime owner is not an explicit outbound")
++		}
++		l, ok := listeners[listenerName].(interface {
++			BindMTOutbound(mtidentity.InboundOwner) error
++		})
++		if !ok {
++			return fmt.Errorf("tailscale runtime listener binding unavailable")
++		}
++		if err := l.BindMTOutbound(owner); err != nil {
++			return err
++		}
++	}
++	return nil
++}
+diff --git a/config/mt_identity_disabled.go b/config/mt_identity_disabled.go
+new file mode 100644
+index 00000000..94c807e2
+--- /dev/null
++++ b/config/mt_identity_disabled.go
+@@ -0,0 +1,13 @@
++//go:build !with_gvisor || no_tailscale
++
++// SPDX-License-Identifier: GPL-3.0-only
++package config
++
++import C "github.com/metacubex/mihomo/constant"
++
++// Preserve existing build-tag-specific parser errors.
++func validateMTIdentity(_ *RawConfig) error                   { return nil }
++func matchMTIdentity(_ *RawConfig) (map[string]string, error) { return nil, nil }
++func bindMTIdentity(_ map[string]string, _ map[string]C.Proxy, _ map[string]C.InboundListener) error {
++	return nil
++}
+diff --git a/config/mt_identity_link_test.go b/config/mt_identity_link_test.go
+new file mode 100644
+index 00000000..cb1131b5
+--- /dev/null
++++ b/config/mt_identity_link_test.go
+@@ -0,0 +1,10 @@
++//go:build with_gvisor && !no_tailscale
++
++// SPDX-License-Identifier: GPL-3.0-only
++package config_test
++
++// ParseRawConfig references config.temporaryUpdateGeneral, whose real
++// implementation is provided by hub/executor via go:linkname. Import it
++// from the external test package to link the production implementation
++// without creating a config -> executor -> config import cycle.
++import _ "github.com/metacubex/mihomo/hub/executor"
+diff --git a/config/mt_identity_test.go b/config/mt_identity_test.go
+new file mode 100644
+index 00000000..a53d3770
+--- /dev/null
++++ b/config/mt_identity_test.go
+@@ -0,0 +1,67 @@
++//go:build with_gvisor && !no_tailscale
++
++// SPDX-License-Identifier: GPL-3.0-only
++package config
++
++import (
++	"strings"
++	"testing"
++)
++
++func TestJZHMTIdentity(t *testing.T) {
++	const input = `proxies:
++  - name: ts-out
++    type: tailscale
++    hostname: test-node
++    state-dir: tailscale/test-node
++    auth-key: synthetic-test-marker-never-a-real-key
++listeners:
++  - name: ts-in
++    type: tailscale
++    hostname: test-node
++    state-dir: ./tailscale/test-node
++    forwards:
++      - {listen: 5555, target: '127.0.0.1:5555', network: tcp, proxy: DIRECT}
++`
++	for _, tt := range []struct {
++		name string
++		edit func(*RawConfig)
++		want string
++	}{
++		{"pair", func(_ *RawConfig) {}, ""},
++		{"no_listener", func(c *RawConfig) { c.Listeners = nil; c.Proxy[0]["state-dir"] = false }, ""},
++		{"missing_owner", func(c *RawConfig) { c.Proxy = nil }, "no matching outbound"},
++		{"hostname", func(c *RawConfig) { c.Proxy[0]["hostname"] = "different" }, "hostname mismatch"},
++		{"duplicate_owner", func(c *RawConfig) {
++			c.Proxy = append(c.Proxy, map[string]any{"name": "second", "type": "tailscale", "hostname": "test-node", "state-dir": "tailscale/test-node"})
++		}, "multiple outbounds"},
++		{"bad_type", func(c *RawConfig) { c.Proxy[0]["state-dir"] = 42 }, "state-dir must be a string"},
++		{"inbound_auth_rejected", func(c *RawConfig) { c.Listeners[0]["auth-key"] = "synthetic-test-marker-never-a-real-key" }, "unsupported field"},
++		{"default_state", func(c *RawConfig) { delete(c.Proxy[0], "state-dir"); c.Listeners[0]["state-dir"] = "tailscale" }, ""},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			raw, err := UnmarshalRawConfig([]byte(input))
++			if err != nil {
++				t.Fatal(err)
++			}
++			tt.edit(raw)
++			err = validateMTIdentity(raw)
++			if tt.want == "" {
++				if err != nil {
++					t.Fatal(err)
++				}
++				return
++			}
++			if err == nil || !strings.Contains(err.Error(), tt.want) {
++				t.Fatalf("expected %q, got %v", tt.want, err)
++			}
++			if strings.Contains(err.Error(), "synthetic-test-marker") {
++				t.Fatal("credential leaked")
++			}
++			_, err = ParseRawConfig(raw)
++			if err == nil || !strings.Contains(err.Error(), tt.want) {
++				t.Fatalf("preflight not enforced: %v", err)
++			}
++		})
++	}
++}
+diff --git a/constant/adapters.go b/constant/adapters.go
+index 9b0b70ce..d6caef8c 100644
+--- a/constant/adapters.go
++++ b/constant/adapters.go
+@@ -39,6 +39,7 @@ const (
+ 	Vmess
+ 	Vless
+ 	Trojan
++	Nexo
+ 	Hysteria
+ 	Hysteria2
+ 	WireGuard
+@@ -210,6 +211,8 @@ func (at AdapterType) String() string {
+ 		return "Vless"
+ 	case Trojan:
+ 		return "Trojan"
++	case Nexo:
++		return "Nexo"
+ 	case Hysteria:
+ 		return "Hysteria"
+ 	case Hysteria2:
+diff --git a/hub/executor/executor.go b/hub/executor/executor.go
+index 796face2..b6993b23 100644
+--- a/hub/executor/executor.go
++++ b/hub/executor/executor.go
+@@ -77,6 +77,9 @@ func ParseWithPath(path string) (*config.Config, error) {
+ 
+ // ParseWithBytes config with buffer
+ func ParseWithBytes(buf []byte) (*config.Config, error) {
++	if decrypted, ok := adapter.TryDecryptBytes(buf); ok {
++		buf = decrypted
++	}
+ 	return config.Parse(buf)
+ }
+ 
+@@ -87,6 +90,7 @@ func ApplyConfig(cfg *config.Config, force bool) {
+ 	log.SetLevel(cfg.General.LogLevel)
+ 
+ 	tunnel.OnSuspend()
++	activateMTRuntime := mtPrepareRuntime(cfg)
+ 
+ 	ca.ResetCertificate()
+ 	for _, c := range cfg.TLS.CustomTrustCert {
+@@ -117,6 +121,7 @@ func ApplyConfig(cfg *config.Config, force bool) {
+ 	loadProvider(cfg.RuleProviders)
+ 	runtime.GC()
+ 	tunnel.OnRunning()
++	activateMTRuntime()
+ 	updateUpdater(cfg)
+ 
+ 	resolver.ResetConnection()
+@@ -531,6 +536,7 @@ func updateIPTables(cfg *config.Config) {
+ 
+ func Shutdown() {
+ 	listener.Cleanup()
++	mtShutdownRuntime()
+ 	tproxy.CleanupTProxyIPTables()
+ 	resolver.StoreFakePoolState()
+ 
+diff --git a/hub/executor/mt_runtime.go b/hub/executor/mt_runtime.go
+new file mode 100644
+index 00000000..29c65c94
+--- /dev/null
++++ b/hub/executor/mt_runtime.go
+@@ -0,0 +1,75 @@
++// SPDX-License-Identifier: GPL-3.0-only
++package executor
++
++import (
++	"context"
++	"time"
++
++	"github.com/metacubex/mihomo/component/mtidentity"
++	"github.com/metacubex/mihomo/config"
++	"github.com/metacubex/mihomo/log"
++)
++
++var mtRuntime = mtidentity.NewRuntimeController(2*time.Second, 30*time.Second, 15*time.Second, func(e mtidentity.RuntimeEvent) {
++	// State codes only; never log auth keys or raw upstream errors here.
++	switch e.State {
++	case "ready":
++		log.Infoln("[Tailscale MT](%s) owner ready", e.Name)
++	case "forwarding":
++		log.Infoln("[Tailscale MT](%s) forwarding sockets ready", e.Name)
++	case "generation-failed", "close-failed", "forward-retry":
++		log.Warnln("[Tailscale MT](%s) %s", e.Name, e.State)
++	default:
++		log.Debugln("[Tailscale MT](%s) %s", e.Name, e.State)
++	}
++})
++
++// Collect actual explicit proxy adapters, and warm only those referenced by a
++// bound listener. No network during Parse or during suspended core apply.
++func mtRuntimeGenerations(cfg *config.Config) []mtidentity.RuntimeGeneration {
++	paired := make(map[mtidentity.InboundOwner]bool)
++	for _, l := range cfg.Listeners {
++		if b, ok := l.(interface {
++			MTBoundOutbound() mtidentity.InboundOwner
++		}); ok {
++			if o := b.MTBoundOutbound(); o != nil {
++				paired[o] = true
++			}
++		}
++	}
++	var next []mtidentity.RuntimeGeneration
++	for _, p := range cfg.Proxies {
++		if p == nil {
++			continue
++		}
++		if owner, ok := p.Adapter().(mtidentity.RuntimeOwner); ok {
++			next = append(next, mtidentity.RuntimeGeneration{Owner: owner, Warm: paired[owner]})
++		}
++	}
++	return next
++}
++
++func mtForwardMappings(cfg *config.Config) map[mtidentity.RuntimeOwner][]mtidentity.Forward {
++	out := make(map[mtidentity.RuntimeOwner][]mtidentity.Forward)
++	for _, l := range cfg.Listeners {
++		if f, ok := l.(interface {
++			MTBoundOutbound() mtidentity.InboundOwner
++			MTForwards() []mtidentity.Forward
++		}); ok {
++			if o, ok := f.MTBoundOutbound().(mtidentity.RuntimeOwner); ok {
++				out[o] = append(out[o], f.MTForwards()...)
++			}
++		}
++	}
++	return out
++}
++func mtPrepareRuntime(cfg *config.Config) func() {
++	return mtRuntime.PrepareWithForwards(mtRuntimeGenerations(cfg), mtForwardMappings(cfg))
++}
++func mtShutdownRuntime() {
++	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
++	defer cancel()
++	if err := mtRuntime.Shutdown(ctx); err != nil {
++		log.Warnln("[Tailscale MT] owner shutdown wait ended; no forced release")
++	}
++}
+diff --git a/hub/executor/mt_runtime_test.go b/hub/executor/mt_runtime_test.go
+new file mode 100644
+index 00000000..e23fa952
+--- /dev/null
++++ b/hub/executor/mt_runtime_test.go
+@@ -0,0 +1,161 @@
++//go:build with_gvisor && !no_tailscale
++
++// SPDX-License-Identifier: GPL-3.0-only
++package executor
++
++import (
++	"context"
++	"testing"
++	"time"
++
++	"github.com/metacubex/mihomo/component/mtidentity"
++	"github.com/metacubex/mihomo/config"
++)
++
++const mtRuntimeFixture = `proxies:
++  - name: paired-out
++    type: tailscale
++    hostname: paired-node
++    state-dir: tailscale/paired-runtime-test
++    auth-key: synthetic-marker-never-a-real-key
++  - name: standalone-out
++    type: tailscale
++    hostname: standalone-node
++    state-dir: tailscale/standalone-runtime-test
++listeners:
++  - name: paired-in-a
++    type: tailscale
++    hostname: paired-node
++    state-dir: tailscale/paired-runtime-test
++    forwards:
++      - {listen: 5555, target: '127.0.0.1:5555', network: tcp, proxy: DIRECT}
++  - name: paired-in-b
++    type: tailscale
++    hostname: paired-node
++    state-dir: tailscale/paired-runtime-test
++    forwards:
++      - {listen: 5555, target: '127.0.0.1:5556', network: udp, proxy: DIRECT}
++rules:
++  - MATCH,DIRECT
++`
++
++func TestJZHMTExecutorRuntime(t *testing.T) {
++	load := func(t *testing.T) *config.Config {
++		t.Helper()
++		cfg, e := config.Parse([]byte(mtRuntimeFixture))
++		if e != nil {
++			t.Fatal(e)
++		}
++		t.Cleanup(func() {
++			for _, name := range []string{"paired-out", "standalone-out"} {
++				if p := cfg.Proxies[name]; p != nil {
++					_ = p.Close()
++				}
++			}
++		})
++		return cfg
++	}
++	t.Run("actual_wrapper_and_dedup", func(t *testing.T) {
++		cfg := load(t)
++		gens := mtRuntimeGenerations(cfg)
++		if len(gens) != 2 {
++			t.Fatalf("expected two explicit owners, got %d", len(gens))
++		}
++		var warm int
++		for _, g := range gens {
++			name := "standalone-out"
++			if g.Warm {
++				warm++
++				name = "paired-out"
++			}
++			proxy := cfg.Proxies[name]
++			if proxy == nil {
++				t.Fatalf("missing explicit proxy %s", name)
++			}
++			want, ok := proxy.Adapter().(mtidentity.RuntimeOwner)
++			if !ok || want == nil {
++				t.Fatalf("proxy %s lacks runtime owner capability", name)
++			}
++			if g.Owner != want {
++				t.Fatalf("wrong runtime owner for %s", name)
++			}
++		}
++		if warm != 1 {
++			t.Fatal("listeners did not deduplicate")
++		}
++	})
++	t.Run("no_listener_no_warm", func(t *testing.T) {
++		cfg := load(t)
++		cfg.Listeners = nil
++		for _, g := range mtRuntimeGenerations(cfg) {
++			if g.Warm {
++				t.Fatal("standalone was selected for startup")
++			}
++		}
++	})
++	t.Run("cancel_before_activation", func(t *testing.T) {
++		cfg := load(t)
++		c := mtidentity.NewRuntimeController(time.Millisecond, time.Millisecond, time.Millisecond, nil)
++		activate := c.Prepare(mtRuntimeGenerations(cfg))
++		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
++		defer cancel()
++		if e := c.Shutdown(ctx); e != nil {
++			t.Fatal(e)
++		}
++		activate()
++	})
++}
++
++// Real config assembly only: no live credentials, no real Tailnet startup.
++func TestJZHMTExecutorForward(t *testing.T) {
++	cfg, err := config.Parse([]byte(mtRuntimeFixture))
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() {
++		for _, n := range []string{"paired-out", "standalone-out"} {
++			if p := cfg.Proxies[n]; p != nil {
++				_ = p.Close()
++			}
++		}
++	})
++	t.Run("collect_same_owner_tcp_udp", func(t *testing.T) {
++		owner, ok := cfg.Proxies["paired-out"].Adapter().(mtidentity.RuntimeOwner)
++		if !ok {
++			t.Fatal("missing owner")
++		}
++		all := mtForwardMappings(cfg)
++		fs := all[owner]
++		if len(all) != 1 || len(fs) != 2 {
++			t.Fatalf("wrong mappings: %v", fs)
++		}
++		seen := map[string]string{}
++		for _, f := range fs {
++			if f.Listen != 5555 {
++				t.Fatal("wrong listen port")
++			}
++			seen[f.Network] = f.Target
++		}
++		if seen["tcp"] != "127.0.0.1:5555" || seen["udp"] != "127.0.0.1:5556" {
++			t.Fatal(seen)
++		}
++	})
++	t.Run("registration_without_start", func(t *testing.T) {
++		for _, l := range cfg.Listeners {
++			if e := l.Listen(nil); e != nil {
++				t.Fatal(e)
++			}
++			if l.Address() != "" {
++				t.Fatal("synchronous socket registration")
++			}
++		}
++	})
++	t.Run("no_listener_no_forward", func(t *testing.T) {
++		saved := cfg.Listeners
++		cfg.Listeners = nil
++		defer func() { cfg.Listeners = saved }()
++		if len(mtForwardMappings(cfg)) != 0 {
++			t.Fatal("unexpected forwards")
++		}
++	})
++}
+diff --git a/listener/inbound/mt_binding_test.go b/listener/inbound/mt_binding_test.go
+new file mode 100644
+index 00000000..18539a5d
+--- /dev/null
++++ b/listener/inbound/mt_binding_test.go
+@@ -0,0 +1,72 @@
++//go:build with_gvisor && !no_tailscale
++
++// SPDX-License-Identifier: GPL-3.0-only
++package inbound
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"strings"
++	"testing"
++
++	"github.com/metacubex/mihomo/component/mtidentity"
++)
++
++type mtFakeOwner struct{ secret string }
++
++func (*mtFakeOwner) Name() string { return "ts-out" }
++func (*mtFakeOwner) MTInboundBackend(context.Context) (mtidentity.SocketBackend, error) {
++	return nil, errors.New("not started")
++}
++func TestJZHMTBindingUnit(t *testing.T) {
++	a, b := &mtFakeOwner{"not-a-real-secret"}, &mtFakeOwner{"not-a-real-secret"}
++	newListener := func() *mtTailscaleListener {
++		return &mtTailscaleListener{config: &TailscaleListenerOption{NameStr: "ts-in", Hostname: "host", StateDir: "ts", Forwards: []TailscaleForward{{Listen: 5555, Network: "tcp", Target: "127.0.0.1:5555", Proxy: "DIRECT"}}}}
++	}
++	t.Run("same_owner", func(t *testing.T) {
++		x, y := newListener(), newListener()
++		if x.BindMTOutbound(a) != nil || y.BindMTOutbound(a) != nil || !x.Config().Equal(y.Config()) || x.MTBoundOutbound() != a {
++			t.Fatal("same owner mismatch")
++		}
++	})
++	t.Run("generation_changed", func(t *testing.T) {
++		x, y := newListener(), newListener()
++		_ = x.BindMTOutbound(a)
++		_ = y.BindMTOutbound(b)
++		if x.Config().Equal(y.Config()) {
++			t.Fatal("distinct owners compared equal")
++		}
++	})
++	t.Run("reject_rebind", func(t *testing.T) {
++		x := newListener()
++		if x.BindMTOutbound(a) != nil || x.BindMTOutbound(a) != nil || x.BindMTOutbound(b) == nil || x.MTBoundOutbound() != a {
++			t.Fatal("unexpected rebind")
++		}
++	})
++	t.Run("reject_nil", func(t *testing.T) {
++		x := newListener()
++		var nilOwner *mtFakeOwner
++		if x.BindMTOutbound(nil) == nil || x.BindMTOutbound(nilOwner) == nil {
++			t.Fatal("nil owner accepted")
++		}
++	})
++	t.Run("no_serialized_credentials", func(t *testing.T) {
++		x := newListener()
++		_ = x.BindMTOutbound(a)
++		j, e := json.Marshal(x.Config())
++		if e != nil || strings.Contains(string(j), a.secret) {
++			t.Fatal("serialized owner leaked")
++		}
++	})
++	t.Run("fail_closed", func(t *testing.T) {
++		x := newListener()
++		_ = x.BindMTOutbound(a)
++		if e := x.Listen(nil); e == nil || !strings.Contains(e.Error(), "requires bound runtime owner") {
++			t.Fatal("runtime opened prematurely")
++		}
++		if x.Close() != nil || x.Close() != nil {
++			t.Fatal("close failed")
++		}
++	})
++}
+diff --git a/listener/inbound/mt_tailscale.go b/listener/inbound/mt_tailscale.go
+new file mode 100644
+index 00000000..c0e0d33e
+--- /dev/null
++++ b/listener/inbound/mt_tailscale.go
+@@ -0,0 +1,197 @@
++// SPDX-License-Identifier: GPL-3.0-only
++package inbound
++
++import (
++	"fmt"
++	"net/netip"
++	"reflect"
++	"strings"
++
++	"github.com/metacubex/mihomo/component/mtidentity"
++	C "github.com/metacubex/mihomo/constant"
++)
++
++// TailscaleForward is a validated, explicitly local DIRECT mapping.
++type TailscaleForward struct {
++	Listen  uint16
++	Target  string
++	Network string
++	Proxy   string
++}
++
++type TailscaleListenerOption struct {
++	NameStr  string
++	Hostname string
++	StateDir string
++	Forwards []TailscaleForward
++	owner    mtidentity.InboundOwner // unexported; not serialized or compared recursively
++}
++
++func (o *TailscaleListenerOption) Name() string { return o.NameStr }
++func (o *TailscaleListenerOption) Equal(other C.InboundConfig) bool {
++	v, ok := other.(*TailscaleListenerOption)
++	if !ok || v == nil || o == nil {
++		return false
++	}
++	// Equal config on a new outbound generation must not retain the old listener.
++	return o.owner == v.owner && o.NameStr == v.NameStr && o.Hostname == v.Hostname && o.StateDir == v.StateDir && reflect.DeepEqual(o.Forwards, v.Forwards)
++}
++
++// ParseTailscale deliberately validates the raw values before any weak decoder
++// can truncate fractional ports or wrap overflows. It never starts a server.
++func ParseTailscale(mapping map[string]any) (C.InboundListener, error) {
++	return newTailscaleListener(mapping)
++}
++
++func requiredMTString(m map[string]any, key string) (string, error) {
++	s, ok := m[key].(string)
++	if !ok || s == "" || strings.TrimSpace(s) != s {
++		return "", fmt.Errorf("tailscale %s must be a nonempty string without surrounding whitespace", key)
++	}
++	return s, nil
++}
++
++func mtPort(raw any) (uint16, bool) {
++	// YAML decodes integral scalars into integer types. Reject all floating point
++	// values and strings, even if numerically integral, rather than coerce them.
++	if raw == nil {
++		return 0, false
++	}
++	v := reflect.ValueOf(raw)
++	var n uint64
++	switch v.Kind() {
++	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
++		if v.Int() <= 0 {
++			return 0, false
++		}
++		n = uint64(v.Int())
++	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
++		n = v.Uint()
++	default:
++		return 0, false
++	}
++	if n < 1 || n > 65535 {
++		return 0, false
++	}
++	return uint16(n), true
++}
++
++func parseMTOptions(m map[string]any) (*TailscaleListenerOption, error) {
++	for k := range m {
++		switch k {
++		case "name", "type", "hostname", "state-dir", "forwards":
++		default:
++			return nil, fmt.Errorf("tailscale listener unsupported field %q (authentication belongs to outbound)", k)
++		}
++	}
++	name, err := requiredMTString(m, "name")
++	if err != nil {
++		return nil, err
++	}
++	hostname, err := requiredMTString(m, "hostname")
++	if err != nil {
++		return nil, err
++	}
++	state, err := requiredMTString(m, "state-dir")
++	if err != nil {
++		return nil, err
++	}
++	var rows []map[string]any
++	switch a := m["forwards"].(type) {
++	case []map[string]any:
++		rows = a
++	case []any:
++		for i, row := range a {
++			r, ok := row.(map[string]any)
++			if !ok {
++				return nil, fmt.Errorf("tailscale forwards[%d] must be a mapping", i)
++			}
++			rows = append(rows, r)
++		}
++	default:
++		return nil, fmt.Errorf("tailscale forwards must be a nonempty list")
++	}
++	if len(rows) == 0 {
++		return nil, fmt.Errorf("tailscale forwards must be a nonempty list")
++	}
++	o := &TailscaleListenerOption{NameStr: name, Hostname: hostname, StateDir: state}
++	type key struct {
++		network string
++		port    uint16
++	}
++	seen := make(map[key]bool)
++	for i, row := range rows {
++		for k := range row {
++			switch k {
++			case "listen", "target", "network", "proxy":
++			default:
++				return nil, fmt.Errorf("tailscale forwards[%d] unsupported field %q", i, k)
++			}
++		}
++		port, ok := mtPort(row["listen"])
++		if !ok {
++			return nil, fmt.Errorf("tailscale forwards[%d].listen must be an integer in 1..65535", i)
++		}
++		target, ok := row["target"].(string)
++		addr, e := netip.ParseAddrPort(target)
++		if !ok || e != nil || addr.Addr() != netip.AddrFrom4([4]byte{127, 0, 0, 1}) || addr.Port() == 0 {
++			return nil, fmt.Errorf("tailscale forwards[%d].target must be 127.0.0.1:1..65535", i)
++		}
++		network, ok := row["network"].(string)
++		if !ok || (network != "tcp" && network != "udp") {
++			return nil, fmt.Errorf("tailscale forwards[%d].network must be tcp or udp", i)
++		}
++		proxy, ok := row["proxy"].(string)
++		if !ok || proxy != "DIRECT" {
++			return nil, fmt.Errorf("tailscale forwards[%d].proxy must be DIRECT", i)
++		}
++		k := key{network, port}
++		if seen[k] {
++			return nil, fmt.Errorf("tailscale forwards[%d] duplicate %s listen port %d", i, network, port)
++		}
++		seen[k] = true
++		o.Forwards = append(o.Forwards, TailscaleForward{Listen: port, Target: addr.String(), Network: network, Proxy: proxy})
++	}
++	return o, nil
++}
++
++// The executor controller owns socket lifetime, not the listener registry.
++// Listen registers a bound config only; no synchronous startup or host binds.
++type mtTailscaleListener struct{ config *TailscaleListenerOption }
++
++// BindMTOutbound is called once before config publication. Only pointer owners
++// are accepted so generation equality is safe and identity-based.
++func (t *mtTailscaleListener) BindMTOutbound(owner mtidentity.InboundOwner) error {
++	if owner == nil || reflect.ValueOf(owner).Kind() != reflect.Ptr || reflect.ValueOf(owner).IsNil() {
++		return fmt.Errorf("tailscale listener requires a concrete outbound owner")
++	}
++	if t.config.owner != nil && t.config.owner != owner {
++		return fmt.Errorf("tailscale listener already bound to another outbound generation")
++	}
++	t.config.owner = owner
++	return nil
++}
++
++func (t *mtTailscaleListener) MTBoundOutbound() mtidentity.InboundOwner { return t.config.owner }
++
++func (t *mtTailscaleListener) MTForwards() []mtidentity.Forward {
++	fs := make([]mtidentity.Forward, 0, len(t.config.Forwards))
++	for _, f := range t.config.Forwards {
++		fs = append(fs, mtidentity.Forward{Network: f.Network, Listen: f.Listen, Target: f.Target})
++	}
++	return fs
++}
++func (t *mtTailscaleListener) Name() string            { return t.config.Name() }
++func (t *mtTailscaleListener) Config() C.InboundConfig { return t.config }
++func (t *mtTailscaleListener) Address() string         { return "" }
++func (t *mtTailscaleListener) RawAddress() string      { return "" }
++func (t *mtTailscaleListener) Close() error            { return nil }
++func (t *mtTailscaleListener) Listen(_ C.Tunnel) error {
++	if _, ok := t.config.owner.(mtidentity.RuntimeOwner); !ok {
++		return fmt.Errorf("tailscale listener requires bound runtime owner")
++	}
++	return nil
++}
++
++var _ C.InboundListener = (*mtTailscaleListener)(nil)
++var _ C.InboundConfig = (*TailscaleListenerOption)(nil)
+diff --git a/listener/inbound/mt_tailscale_disabled.go b/listener/inbound/mt_tailscale_disabled.go
+new file mode 100644
+index 00000000..4ea7977f
+--- /dev/null
++++ b/listener/inbound/mt_tailscale_disabled.go
+@@ -0,0 +1,13 @@
++//go:build !with_gvisor || no_tailscale
++
++// SPDX-License-Identifier: GPL-3.0-only
++package inbound
++
++import (
++	"fmt"
++	C "github.com/metacubex/mihomo/constant"
++)
++
++func newTailscaleListener(_ map[string]any) (C.InboundListener, error) {
++	return nil, fmt.Errorf("tailscale listener support is disabled by build tags (requires with_gvisor and not no_tailscale)")
++}
+diff --git a/listener/inbound/mt_tailscale_enabled.go b/listener/inbound/mt_tailscale_enabled.go
+new file mode 100644
+index 00000000..620c9953
+--- /dev/null
++++ b/listener/inbound/mt_tailscale_enabled.go
+@@ -0,0 +1,14 @@
++//go:build with_gvisor && !no_tailscale
++
++// SPDX-License-Identifier: GPL-3.0-only
++package inbound
++
++import C "github.com/metacubex/mihomo/constant"
++
++func newTailscaleListener(mapping map[string]any) (C.InboundListener, error) {
++	o, err := parseMTOptions(mapping)
++	if err != nil {
++		return nil, err
++	}
++	return &mtTailscaleListener{config: o}, nil
++}
+diff --git a/listener/mt_listener_contract_test.go b/listener/mt_listener_contract_test.go
+new file mode 100644
+index 00000000..c6fa9e7c
+--- /dev/null
++++ b/listener/mt_listener_contract_test.go
+@@ -0,0 +1,63 @@
++package listener
++
++import (
++	"strings"
++	"testing"
++)
++
++// The baseline must fail these tests because the real parser does not support
++// tailscale listeners. No network connection or state creation is needed.
++func TestJZHMTListenerContract(t *testing.T) {
++	forward := func(port any, target, network, proxy string) map[string]any {
++		return map[string]any{"listen": port, "target": target, "network": network, "proxy": proxy}
++	}
++	valid := func() map[string]any { return forward(18080, "127.0.0.1:18081", "tcp", "DIRECT") }
++	tests := []struct {
++		name      string
++		forwards  []map[string]any
++		wantError string
++	}{
++		{"valid_tcp", []map[string]any{valid()}, ""},
++		{"valid_dual_protocol", []map[string]any{valid(), forward(18080, "127.0.0.1:18082", "udp", "DIRECT")}, ""},
++		{"valid_legacy_adb", []map[string]any{forward(5555, "127.0.0.1:5555", "tcp", "DIRECT")}, ""},
++		{"valid_upper_bound", []map[string]any{forward(65535, "127.0.0.1:65535", "udp", "DIRECT")}, ""},
++		{"invalid_zero", []map[string]any{forward(0, "127.0.0.1:18081", "tcp", "DIRECT")}, "listen"},
++		{"invalid_negative", []map[string]any{forward(-1, "127.0.0.1:18081", "tcp", "DIRECT")}, "listen"},
++		{"invalid_overflow", []map[string]any{forward(65536, "127.0.0.1:18081", "tcp", "DIRECT")}, "listen"},
++		{"invalid_fraction", []map[string]any{forward(1.5, "127.0.0.1:18081", "tcp", "DIRECT")}, "listen"},
++		{"invalid_nonloopback", []map[string]any{forward(18080, "192.0.2.1:18081", "tcp", "DIRECT")}, "target"},
++		{"invalid_target_port", []map[string]any{forward(18080, "127.0.0.1:0", "tcp", "DIRECT")}, "target"},
++		{"invalid_network", []map[string]any{forward(18080, "127.0.0.1:18081", "sctp", "DIRECT")}, "network"},
++		{"invalid_proxy", []map[string]any{forward(18080, "127.0.0.1:18081", "tcp", "PROXY")}, "proxy"},
++		{"invalid_duplicate", []map[string]any{valid(), valid()}, "duplicate"},
++		{"invalid_empty", []map[string]any{}, "forwards"},
++	}
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			mapping := map[string]any{
++				"name": "tailscale-services", "type": "tailscale",
++				"hostname": "tfa-test", "state-dir": "./tailscale/tfa-test",
++				"forwards": tc.forwards,
++			}
++			got, err := ParseListener(mapping)
++			if err != nil && strings.Contains(err.Error(), "unsupport proxy type: tailscale") {
++				t.Fatalf("MT_RED_EXPECTED_UNKNOWN_LISTENER: %s", err)
++			}
++			if tc.wantError != "" {
++				if err == nil || !strings.Contains(strings.ToLower(err.Error()), tc.wantError) {
++					t.Fatalf("expected validation error containing %q, got %v", tc.wantError, err)
++				}
++				return
++			}
++			if err != nil || got == nil {
++				t.Fatalf("expected valid listener, got %v", err)
++			}
++			if got.Name() != "tailscale-services" {
++				t.Fatalf("unexpected name %q", got.Name())
++			}
++			if got.Config() == nil {
++				t.Fatal("missing listener config")
++			}
++		})
++	}
++}
+diff --git a/listener/mt_listener_disabled_test.go b/listener/mt_listener_disabled_test.go
+new file mode 100644
+index 00000000..59943d42
+--- /dev/null
++++ b/listener/mt_listener_disabled_test.go
+@@ -0,0 +1,15 @@
++//go:build !with_gvisor || no_tailscale
++
++package listener
++
++import (
++	"strings"
++	"testing"
++)
++
++func TestJZHMTDisabled(t *testing.T) {
++	l, err := ParseListener(map[string]any{"name": "tailscale-services", "type": "tailscale", "hostname": "tfa-test", "state-dir": "./tailscale/tfa-test", "forwards": []map[string]any{{"listen": 5555, "target": "127.0.0.1:5555", "network": "tcp", "proxy": "DIRECT"}}})
++	if l != nil || err == nil || !strings.Contains(err.Error(), "disabled by build tags") {
++		t.Fatalf("expected explicit disabled error; got %v %v", l, err)
++	}
++}
+diff --git a/listener/mt_listener_green_test.go b/listener/mt_listener_green_test.go
+new file mode 100644
+index 00000000..ce9425fb
+--- /dev/null
++++ b/listener/mt_listener_green_test.go
+@@ -0,0 +1,87 @@
++//go:build with_gvisor && !no_tailscale
++
++package listener
++
++import (
++	"github.com/metacubex/mihomo/common/yaml"
++	IN "github.com/metacubex/mihomo/listener/inbound"
++	"strings"
++	"testing"
++)
++
++func TestJZHMTGreen(t *testing.T) {
++	const fixture = `name: tailscale-services
++type: tailscale
++hostname: tfa-test
++state-dir: ./tailscale/tfa-test
++forwards:
++  - listen: 5555
++    target: 127.0.0.1:5555
++    network: tcp
++    proxy: DIRECT
++  - listen: 5555
++    target: 127.0.0.1:5556
++    network: udp
++    proxy: DIRECT
++`
++	mapping := func(t *testing.T, y string) map[string]any {
++		t.Helper()
++		var m map[string]any
++		if err := yaml.Unmarshal([]byte(y), &m); err != nil {
++			t.Fatal(err)
++		}
++		return m
++	}
++	t.Run("yaml_values_and_lifecycle_fail_closed", func(t *testing.T) {
++		m := mapping(t, fixture)
++		l, err := ParseListener(m)
++		if err != nil || l == nil {
++			t.Fatalf("parse: %v", err)
++		}
++		cfg, ok := l.Config().(*IN.TailscaleListenerOption)
++		if !ok {
++			t.Fatalf("config %T", l.Config())
++		}
++		if cfg.Hostname != "tfa-test" || cfg.StateDir != "./tailscale/tfa-test" || len(cfg.Forwards) != 2 || cfg.Forwards[0].Listen != 5555 || cfg.Forwards[0].Target != "127.0.0.1:5555" || cfg.Forwards[1].Network != "udp" || cfg.Forwards[1].Proxy != "DIRECT" {
++			t.Fatalf("incorrect config: %+v", cfg)
++		}
++		same, e := ParseListener(mapping(t, fixture))
++		if e != nil || !l.Config().Equal(same.Config()) {
++			t.Fatalf("same config differs: %v", e)
++		}
++		diff, e := ParseListener(mapping(t, strings.Replace(fixture, "127.0.0.1:5556", "127.0.0.1:5557", 1)))
++		if e != nil || l.Config().Equal(diff.Config()) {
++			t.Fatalf("changed config equal: %v", e)
++		}
++		if l.Address() != "" || l.RawAddress() != "" {
++			t.Fatal("unbound address reported")
++		}
++		if err := l.Listen(nil); err == nil || !strings.Contains(err.Error(), "requires bound runtime owner") {
++			t.Fatalf("runtime must fail closed: %v", err)
++		}
++		if err := l.Close(); err != nil {
++			t.Fatal(err)
++		}
++		if err := l.Close(); err != nil {
++			t.Fatal(err)
++		}
++	})
++	cases := []struct{ name, y, want string }{
++		{"quoted_port", strings.Replace(fixture, "listen: 5555", `listen: "5555"`, 1), "listen"},
++		{"integral_float", strings.Replace(fixture, "listen: 5555", "listen: 5555.0", 1), "listen"},
++		{"boolean_port", strings.Replace(fixture, "listen: 5555", "listen: true", 1), "listen"},
++		{"listener_auth", fixture + "auth-key: synthetic-not-a-key\n", "unsupported field"},
++		{"missing_hostname", strings.Replace(fixture, "hostname: tfa-test\n", "", 1), "hostname"},
++		{"missing_state", strings.Replace(fixture, "state-dir: ./tailscale/tfa-test\n", "", 1), "state-dir"},
++		{"alternate_loopback", strings.Replace(fixture, "127.0.0.1:5555", "127.0.0.2:5555", 1), "target"},
++		{"invalid_mapping", strings.Replace(fixture, "- listen: 5555\n    target: 127.0.0.1:5555\n    network: tcp\n    proxy: DIRECT", "- 5555", 1), "forwards"},
++	}
++	for _, c := range cases {
++		t.Run(c.name, func(t *testing.T) {
++			l, e := ParseListener(mapping(t, c.y))
++			if l != nil || e == nil || !strings.Contains(e.Error(), c.want) {
++				t.Fatalf("expected %q error, got %v %v", c.want, l, e)
++			}
++		})
++	}
++}
+diff --git a/listener/parse.go b/listener/parse.go
+index a446c971..26706f2d 100644
+--- a/listener/parse.go
++++ b/listener/parse.go
+@@ -175,6 +175,8 @@ func ParseListener(mapping map[string]any) (C.InboundListener, error) {
+ 			return nil, err
+ 		}
+ 		listener, err = IN.NewTrustTunnel(trusttunnelOption)
++	case "tailscale":
++		listener, err = IN.ParseTailscale(mapping)
+ 	default:
+ 		return nil, fmt.Errorf("unsupport proxy type: %s", proxyType)
+ 	}
+diff --git a/log/sing.go b/log/sing.go
+index 854b7b87..38693ba6 100644
+--- a/log/sing.go
++++ b/log/sing.go
+@@ -10,59 +10,59 @@ import (
+ type singLogger struct{}
+ 
+ func (l singLogger) TraceContext(ctx context.Context, args ...any) {
+-	Debugln(fmt.Sprint(args...))
++	Debugln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) DebugContext(ctx context.Context, args ...any) {
+-	Debugln(fmt.Sprint(args...))
++	Debugln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) InfoContext(ctx context.Context, args ...any) {
+-	Infoln(fmt.Sprint(args...))
++	Infoln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) WarnContext(ctx context.Context, args ...any) {
+-	Warnln(fmt.Sprint(args...))
++	Warnln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) ErrorContext(ctx context.Context, args ...any) {
+-	Errorln(fmt.Sprint(args...))
++	Errorln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) FatalContext(ctx context.Context, args ...any) {
+-	Fatalln(fmt.Sprint(args...))
++	Fatalln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) PanicContext(ctx context.Context, args ...any) {
+-	Fatalln(fmt.Sprint(args...))
++	Fatalln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) Trace(args ...any) {
+-	Debugln(fmt.Sprint(args...))
++	Debugln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) Debug(args ...any) {
+-	Debugln(fmt.Sprint(args...))
++	Debugln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) Info(args ...any) {
+-	Infoln(fmt.Sprint(args...))
++	Infoln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) Warn(args ...any) {
+-	Warnln(fmt.Sprint(args...))
++	Warnln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) Error(args ...any) {
+-	Errorln(fmt.Sprint(args...))
++	Errorln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) Fatal(args ...any) {
+-	Fatalln(fmt.Sprint(args...))
++	Fatalln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singLogger) Panic(args ...any) {
+-	Fatalln(fmt.Sprint(args...))
++	Fatalln("%s", fmt.Sprint(args...))
+ }
+ 
+ type singInfoToDebugLogger struct {
+@@ -70,11 +70,11 @@ type singInfoToDebugLogger struct {
+ }
+ 
+ func (l singInfoToDebugLogger) InfoContext(ctx context.Context, args ...any) {
+-	Debugln(fmt.Sprint(args...))
++	Debugln("%s", fmt.Sprint(args...))
+ }
+ 
+ func (l singInfoToDebugLogger) Info(args ...any) {
+-	Debugln(fmt.Sprint(args...))
++	Debugln("%s", fmt.Sprint(args...))
+ }
+ 
+ var SingLogger L.ContextLogger = singLogger{}
+diff --git a/main.go b/main.go
+index 972caf8b..b68e9d96 100644
+--- a/main.go
++++ b/main.go
+@@ -175,13 +175,13 @@ func main() {
+ 	if testConfig {
+ 		if len(configBytes) != 0 {
+ 			if _, err := executor.ParseWithBytes(configBytes); err != nil {
+-				log.Errorln(err.Error())
++				log.Errorln("%s", err.Error())
+ 				fmt.Println("configuration test failed")
+ 				os.Exit(1)
+ 			}
+ 		} else {
+ 			if _, err := executor.Parse(); err != nil {
+-				log.Errorln(err.Error())
++				log.Errorln("%s", err.Error())
+ 				fmt.Printf("configuration file %s test failed\n", C.Path.Config())
+ 				os.Exit(1)
+ 			}
+diff --git a/transport/vless/vision/conn.go b/transport/vless/vision/conn.go
+index a4d236c1..73ca2f48 100644
+--- a/transport/vless/vision/conn.go
++++ b/transport/vless/vision/conn.go
+@@ -124,7 +124,7 @@ func (vc *Conn) ReadBuffer(buffer *buf.Buffer) error {
+ 				vc.readFilterUUID = false
+ 				if !bytes.Equal(vc.userUUID.Bytes(), header[:uuid.Size]) {
+ 					err = fmt.Errorf("XTLS Vision server responded unknown UUID: %s", uuid.FromBytesOrNil(header[:uuid.Size]))
+-					log.Errorln(err.Error())
++					log.Errorln("%s", err.Error())
+ 					return err
+ 				}
+ 				header = header[uuid.Size:]
+@@ -179,7 +179,7 @@ func (vc *Conn) ReadBuffer(buffer *buf.Buffer) error {
+ 			}
+ 		default:
+ 			err := fmt.Errorf("XTLS Vision read unknown command: %d", vc.readLastCommand)
+-			log.Debugln(err.Error())
++			log.Debugln("%s", err.Error())
+ 			return err
+ 		}
+ 	}
+diff --git a/transport/vmess/tls.go b/transport/vmess/tls.go
+index 6bede7f1..9c7cf7bc 100644
+--- a/transport/vmess/tls.go
++++ b/transport/vmess/tls.go
+@@ -3,6 +3,7 @@ package vmess
+ import (
+ 	"context"
+ 	"errors"
++	"io"
+ 	"net"
+ 
+ 	"github.com/metacubex/mihomo/component/ca"
+@@ -17,6 +18,7 @@ import (
+ )
+ 
+ type TLSConfig struct {
++	Rand              io.Reader
+ 	Host              string
+ 	SkipCertVerify    bool
+ 	NameCertVerify    string
+@@ -37,6 +39,7 @@ type TLSConfig struct {
+ func (cfg *TLSConfig) ToStdConfig() (*tls.Config, error) {
+ 	return ca.GetTLSConfig(ca.Option{
+ 		TLSConfig: &tls.Config{
++			Rand:               cfg.Rand,
+ 			ServerName:         cfg.Host,
+ 			InsecureSkipVerify: cfg.SkipCertVerify,
+ 			NextProtos:         cfg.NextProtos,
