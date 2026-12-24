@@ -1,0 +1,207 @@
+diff --git a/app/src/main/java/com/github/kr328/clash/MainActivity.kt b/app/src/main/java/com/github/kr328/clash/MainActivity.kt
+index 71cc8f5655a5b952b1173476d2fede8e8087236d..6010cbd41017984c82f7efd31506f337e622e520 100644
+--- a/app/src/main/java/com/github/kr328/clash/MainActivity.kt
++++ b/app/src/main/java/com/github/kr328/clash/MainActivity.kt
+@@ -81,7 +81,7 @@ class MainActivity : BaseActivity<MainDesign>() {
+                             startActivity(SettingsActivity::class.intent)
+                         MainDesign.Request.OpenHelp ->
+                             startActivity(HelpActivity::class.intent)
+-                        MainDesign.Request.CheckBuild -> updates.check(true)
++                        MainDesign.Request.CheckBuild -> updates.settings()
+                         MainDesign.Request.OpenAbout ->
+                             design.showAbout(queryAppVersionName())
+                     }
+diff --git a/app/src/main/java/com/github/kr328/clash/ProjectUpdater.kt b/app/src/main/java/com/github/kr328/clash/ProjectUpdater.kt
+index 6289ce5fe2201af5fe4276eca431cf9c565ad7ab..d68b31075164f46c9bdc83dd2d0d279f0f232fb9 100644
+--- a/app/src/main/java/com/github/kr328/clash/ProjectUpdater.kt
++++ b/app/src/main/java/com/github/kr328/clash/ProjectUpdater.kt
+@@ -104,9 +104,21 @@ internal class ProjectUpdater(private val host: MainActivity) {
+         }
+     }
+ 
+-    private data class Release(val tag: String, val version: String, val code: Int, val name: String, val sha: String, val size: Long)
++    private data class Release(val tag: String, val version: String, val code: Int, val name: String, val sha: String, val size: Long, val local: Boolean = false)
+ 
+     private fun <T> get(address: String, use: (InputStream) -> T): T {
++        if (base.isNotEmpty() && address.startsWith(base)) {
++            if (address.startsWith("http://")) return lanGet(URL(address), use)
++            val c = URL(address).openConnection(java.net.Proxy.NO_PROXY) as java.net.HttpURLConnection
++            try {
++                c.instanceFollowRedirects = false
++                c.connectTimeout = 2200
++                c.readTimeout = 6000
++                c.useCaches = false
++                require(c.responseCode == 200)
++                return c.inputStream.use(use)
++            } finally { c.disconnect() }
++        }
+         var target = URL(address)
+         repeat(5) {
+             require(target.protocol == "https" && target.userInfo == null && target.port in listOf(-1, 443))
+@@ -142,7 +154,111 @@ internal class ProjectUpdater(private val host: MainActivity) {
+         output.toString("UTF-8")
+     }
+ 
+-    private fun latest(): Release {
++    private val defaultRoot = ""
++    private fun normalize(value: String): String {
++        if (value.isBlank()) return ""
++        val raw = value.trim().trimEnd('/').removeSuffix("/updates/clients")
++        require(Regex("""https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/[a-zA-Z0-9._~-]+)*""").matches(raw))
++        val uri = java.net.URI(raw)
++        require(uri.host != null && (uri.port == -1 || uri.port in 1..65535))
++        require(uri.path.split('/').none { it == "." || it == ".." })
++        if (uri.scheme == "http") {
++            val ip = uri.host.split('.').map { it.toInt() }
++            require(ip.size == 4 && ip.all { it in 0..255 } && ip.joinToString(".") == uri.host)
++            require(ip[0] == 10 || ip[0] == 192 && ip[1] == 168 || ip[0] == 172 && ip[1] in 16..31)
++        }
++        return "$raw/"
++    }
++    private val base get() = normalize(prefs.getString("root", null) ?: defaultRoot).let { if (it.isEmpty()) "" else it + "updates/clients/" }
++
++    fun settings() {
++        if (checking || running?.isActive == true) {
++            Toast.makeText(host, UI.string.build_checking, Toast.LENGTH_SHORT).show()
++            return
++        }
++        val field = android.widget.EditText(host).apply {
++            setSingleLine()
++            hint = "例：http://192.168.1.100/clash/MyClash/"
++            setText(base.removeSuffix("updates/clients/"))
++            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
++        }
++        fun save(value: String) {
++            val root = try { normalize(value.ifBlank { defaultRoot }) } catch (_: Exception) {
++                field.error = "请填写 HTTPS 地址或内网 IPv4 HTTP 地址"
++                return
++            }
++            prefs.edit().putString("root",root).remove("last").apply()
++            dialog?.dismiss()
++            check(true)
++        }
++        show(AlertDialog.Builder(host).setTitle("本地更新源")
++            .setMessage("示例仅供参考，请换成自己的服务器地址。留空使用 GitHub。填写后本地优先，失败时自动回退 GitHub。修改地址不改变验签公钥。")
++            .setView(field).setNegativeButton(android.R.string.cancel,null)
++            .setNeutralButton("恢复默认",null).setPositiveButton("保存并检查",null))
++        dialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener { save(field.text.toString()) }
++        dialog?.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener { save(defaultRoot) }
++    }
++
++    private fun <T> lanGet(url: URL, use: (InputStream) -> T): T {
++        val port = if (url.port == -1) 80 else url.port
++        return java.net.Socket(java.net.Proxy.NO_PROXY).use { socket ->
++            socket.connect(java.net.InetSocketAddress(url.host,port),2200)
++            socket.soTimeout = 6000
++            val request = "GET " + url.path + " HTTP/1.0\r\nHost: " + url.authority + "\r\nConnection: close\r\nAccept-Encoding: identity\r\n\r\n"
++            socket.getOutputStream().write(request.toByteArray(Charsets.US_ASCII))
++            val input = socket.getInputStream().buffered()
++            val headers = StringBuilder()
++            while (!headers.endsWith("\r\n\r\n")) {
++                val c = input.read()
++                require(c >= 0 && headers.length < 16384)
++                headers.append(c.toChar())
++            }
++            val lines = headers.toString().split("\r\n")
++            require(lines.first().matches(Regex("""HTTP/1\.[01] 200( .*)?""")))
++            require(lines.none { it.startsWith("Transfer-Encoding:",true) })
++            use(input)
++        }
++    }
++
++
++    private fun latest(): Release = try {
++        require(base.isNotEmpty())
++        val bytes = text(base + "latest.json").toByteArray()
++        val id = MessageDigest.getInstance("SHA-256").digest(bytes).hex()
++        val sig = get(base + id + ".sig") { input ->
++            val out = ByteArrayOutputStream()
++            val buf = ByteArray(512)
++            while (true) {
++                val n = input.read(buf)
++                if (n < 0) break
++                require(out.size() + n <= 512)
++                out.write(buf, 0, n)
++            }
++            out.toByteArray()
++        }
++        val pub = android.util.Base64.decode("MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAqcdnscs1V+v3qV2AZJgIFwbKeawCx7weQ+TpGms5Hx28G/ZYejhPziEw95x5+zToiHzkFDPi+nmgTKDSm7lirH7kk8ucHtZ1cZiOECqGn039+IaPgLHU3Vu4zYBoaj2iRMc7hOqob5vpI2FzuJN93Fce5G/CMcUH3/Fx7Ww/Tim6OhMfx+ZlaTlDJLQJWssrF5ghTtr5jbb8TDO2fwvVRBrAlYkKI0ilIXLlzUa/BS1YkEYod/azINgzRkFPObp5K2vftMduMqjGRjDVLiiPVA15wuHbe5EDtr/lwhe/DPP9mh9WdjVvq8kDj9xW7dI/s8JPl2rqw1R8wlP4K4mtJodt0nwjBg7ssfuuEcvnokDVPdby9f+ySTDnDerFsCG3MeeVCnBnUFagA4k+YW+DGl5dq42VXGfEvio66q+02cX/PD/5YmPsqmy5Zbh6TXnDhbou7B0eJZfhrkJuNYnN0KW4dLJzZe1YZFBy2m3j8vDF1mQBOXIzS1etbP06E2/5AgMBAAE=", 0)
++        val verifier = java.security.Signature.getInstance("SHA256withRSA")
++        verifier.initVerify(java.security.KeyFactory.getInstance("RSA").generatePublic(java.security.spec.X509EncodedKeySpec(pub)))
++        verifier.update(bytes)
++        require(verifier.verify(sig))
++        val doc = JSONObject(String(bytes, Charsets.UTF_8))
++        val tag = doc.getString("release")
++        require(doc.getInt("schema") == 1 && Regex("""v\d+\.\d+\.\d+""").matches(tag))
++        val a = doc.getJSONObject("clients").getJSONObject("android")
++        require(a.getString("certificate") == cert && a.getString("package") == host.packageName)
++        val v = a.getString("version")
++        require(Regex("""\d{1,3}\.\d{1,2}\.\d{1,3}""").matches(v))
++        val (x,y,z) = v.split(".").map { it.toInt() }
++        val code = x*100000+y*1000+z
++        val name = "ClashMeta-T-$v-arm64-v8a.apk"
++        val sha = a.getString("sha256")
++        val size = a.getLong("size")
++        require(a.getInt("versionCode") == code && a.getString("name") == name)
++        require(size in 1L..268435456L && sha.matches(Regex("[0-9a-f]{64}")) && a.getString("path") == "$sha/$name")
++        Release(tag,v,code,name,sha,size,true)
++    } catch (_: Exception) { github() }
++
++    private fun github(): Release {
+         val raw = "https://raw.githubusercontent.com/Jiang831/Mihomo-Tailscale-Core/"
+         val tag = try {
+             val latest = JSONObject(text("https://api.github.com/repos/Jiang831/Mihomo-Tailscale-Core/releases/latest"))
+@@ -180,8 +296,9 @@ internal class ProjectUpdater(private val host: MainActivity) {
+                     val temp = File.createTempFile("download-", ".part", host.cacheDir)
+                     try {
+                         val job = coroutineContext.job
++                        fun transfer(address: String) {
+                         val digest = MessageDigest.getInstance("SHA-256")
+-                        get(repo + "/releases/download/" + release.tag + "/" + release.name) { input ->
++                        get(address) { input ->
+                             temp.outputStream().use { sink ->
+                                 val buf = ByteArray(65536)
+                                 var total = 0L
+@@ -201,6 +318,14 @@ internal class ProjectUpdater(private val host: MainActivity) {
+                                 require(total == release.size && digest.digest().hex() == release.sha)
+                             }
+                         }
++                        }
++                        val remote = repo + "/releases/download/" + release.tag + "/" + release.name
++                        if (!release.local) transfer(remote) else try {
++                            transfer(base + release.sha + "/" + release.name)
++                        } catch (e: Exception) {
++                            job.ensureActive()
++                            transfer(remote)
++                        }
+                         job.ensureActive()
+                         check(temp.renameTo(output))
+                         val info = requireNotNull(host.packageManager.getPackageArchiveInfo(output.path, flags))
+diff --git a/build.gradle.kts b/build.gradle.kts
+index a79da19d9b1f74a1d0c61fe45865ca1ab500ef1c..ce7db6a54a9bd2184be16205ec314350ef6aa328 100644
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -58,8 +58,8 @@ subprojects {
+             minSdk = 21
+             targetSdk = 35
+ 
+-            versionName = "2.11.40"
+-            versionCode = 211040
++            versionName = "2.11.42"
++            versionCode = 211042
+ 
+             resValue("string", "release_name", "v$versionName")
+             resValue("integer", "release_code", "$versionCode")
+diff --git a/core/src/main/golang/native/delegate/init.go b/core/src/main/golang/native/delegate/init.go
+index 9818077a45e1f2ec59820cd88a0afdffe910dadb..70cfec04d9a4b0d585bab5275565ece63ebf3638 100644
+--- a/core/src/main/golang/native/delegate/init.go
++++ b/core/src/main/golang/native/delegate/init.go
+@@ -28,7 +28,7 @@ func Init(home, versionName, gitVersion string, platformVersion int) {
+ 	} else {
+ 		constant.Version = gitVersion
+ 	}
+-	constant.Version = "v1.19.35-JZH-MT.1217-rc2-Android"
++	constant.Version = "v1.19.35-JZH-MT.1223-rc1-Android"
+ 	app.ApplyVersionName(versionName)
+ 	app.ApplyPlatformVersion(platformVersion)
+ 

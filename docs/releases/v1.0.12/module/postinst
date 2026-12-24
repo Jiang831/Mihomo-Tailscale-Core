@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+[ -z "${IPKG_INSTROOT:-}" ] || exit 0
+umask 077
+mkdir -p /etc/mt-openclash/packages /tmp/mt-core
+(cd /usr/share/mt-core && sha256sum -c files.sha >/dev/null)
+# Bootstrap only a known enhanced core; never trust an arbitrary on-device binary.
+D=/usr/share/mt-core
+if [ ! -e "$D/known" ] && [ ! -e "$D/installed" ] && [ -f /etc/openclash/core/clash_meta ];then
+ h=$(sha256sum /etc/openclash/core/clash_meta | cut -d' ' -f1)
+ if [ "$h" = f38f8710bfe80003c21dff5339d7f3fc6618b22e7adaf7775cb3508e69748027 ];then
+  echo "$h" >"$D/known"
+  echo v1.0.8 >"$D/installed"
+ fi
+fi
+/etc/init.d/mt-openclash enable
+/etc/init.d/mt-openclash restart

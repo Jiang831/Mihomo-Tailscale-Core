@@ -49,14 +49,14 @@
     "size": 20119
   },
   "terminal_release": {
-    "version": "v1.0.11",
-    "windows": "1.0.8",
+    "version": "v1.0.12",
+    "windows": "1.0.9",
     "android": "2.11.42",
     "patches": {
       "android-core.patch": "e41dc8e8579850675c911187db0990aa3767b135b873af6fc3f553f2191f7739",
       "android.patch": "7822bc68cc0b3116b6a2075a48a6ce1970f4f3a2bae872f2de82c2573141ebd3",
       "windows-core.patch": "8e51d06f1525f39ad11c182d6bbd8d1642244908f0d1f3691e1aa1932129cb19",
-      "windows.patch": "68f68368696b4ed205e279faf5935a6c5732487a424f75ef0f8ccec9905880ad"
+      "windows.patch": "42b7d2642145710e1ea84045fb835cfffe7734fa5d1ce05732ffd91492820abb"
     }
   }
 }

@@ -1,0 +1,31 @@
+{
+  "version": "v1.0.12",
+  "status": "stable-device-verification-pending",
+  "base": "v1.0.11",
+  "assets": {
+    "ClashMeta-T-2.11.42-arm64-v8a.apk": "899fe7e6310214a7e9c6e5ae5695fbcf68462d7dcad2c3318721f64f78378698",
+    "ClashVerge-T-1.0.9-x64-setup.exe": "f002e5ab776ba2203a2fe393a6e7b2a5bed520be7664fffa18aad5f3c3455bc7",
+    "JZH-MT-Core-v1.19.35-JZH-MT.1223-rc1-windows-amd64.exe": "91b9ed4f7c18c765898404333a9afe8797bdcf0ed03b5db27332043e62619267",
+    "clash-linux-amd64-v1.tar.gz": "60257f0ef94d7f7268c1791e6d2a1780936f25004523e449b141be931085400f",
+    "luci-app-mt-openclash_1.2.1_all.ipk": "5dc0e57e3b576e7f5c2d5556e5d6ecd9d41f988830a74ef0e99eae871256a406"
+  },
+  "windows_client_sha256": "f36803a18d8c080821544e41f88d4fd49fbdeb4a57081527cc5f1828cc782c01",
+  "android_size": 50818269,
+  "android_certificate_sha256": "267dab742235861da602979ddcea2b87be109839f7b31339f3d9d64ddc73a370",
+  "android_version_code": 211042,
+  "router": {
+    "name": "clash-linux-amd64-v1.tar.gz",
+    "arch": "linux-amd64-v1",
+    "version": "alpha-gbc76c13",
+    "sha256": "60257f0ef94d7f7268c1791e6d2a1780936f25004523e449b141be931085400f",
+    "size": 22702604,
+    "core_sha256": "f38f8710bfe80003c21dff5339d7f3fc6618b22e7adaf7775cb3508e69748027",
+    "core_size": 61989026
+  },
+  "module": {
+    "name": "luci-app-mt-openclash_1.2.1_all.ipk",
+    "version": "1.2.1",
+    "sha256": "5dc0e57e3b576e7f5c2d5556e5d6ecd9d41f988830a74ef0e99eae871256a406",
+    "size": 20119
+  }
+}

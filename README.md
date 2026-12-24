@@ -4,21 +4,21 @@
 
 Mihomo&Tailscale-Core 为 Windows 和 Android 提供完整客户端。两端共用 Mihomo/Tailscale 核心。安装后可直接导入配置并完成系统授权。
 
-Android 2.11.42 和 Windows 1.0.8 在本地更新源输入框显示地址示例。请换成自己的发布目录，留空使用 GitHub。 Windows 1.0.2 至 1.0.7 默认路径可覆盖升级。请先从托盘退出，保留应用和数据。
+Windows 1.0.9 修复覆盖安装时误报“已有服务指向其他位置”的问题。安装器现在识别 ProgramData 下的标准 bin 目录，并继续校验服务文件。 Windows 1.0.2 至 1.0.8 默认路径可覆盖升级。请先从托盘退出，保留应用和数据。
 
 ## 正式下载
 
 | 下载 | 版本 |
 | --- | --- |
-| [Android ARM64 APK](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.11/ClashMeta-T-2.11.42-arm64-v8a.apk) | 2.11.42 |
-| [Windows x64 统一安装包](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.11/ClashVerge-T-1.0.8-x64-setup.exe) | 1.0.8 |
-| [Windows x64 独立核心](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.11/JZH-MT-Core-v1.19.35-JZH-MT.1223-rc1-windows-amd64.exe) | v1.19.35-JZH-MT.1223-rc1 |
-| [OpenClash 旁路由核心 x86_64](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.11/clash-linux-amd64-v1.tar.gz) | alpha-gbc76c13 |
-| [OpenClash 通用管理模块](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.11/luci-app-mt-openclash_1.2.1_all.ipk) | 1.2.1 |
+| [Android ARM64 APK](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.12/ClashMeta-T-2.11.42-arm64-v8a.apk) | 2.11.42 |
+| [Windows x64 统一安装包](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.12/ClashVerge-T-1.0.9-x64-setup.exe) | 1.0.9 |
+| [Windows x64 独立核心](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.12/JZH-MT-Core-v1.19.35-JZH-MT.1223-rc1-windows-amd64.exe) | v1.19.35-JZH-MT.1223-rc1 |
+| [OpenClash 旁路由核心 x86_64](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.12/clash-linux-amd64-v1.tar.gz) | alpha-gbc76c13 |
+| [OpenClash 通用管理模块](https://github.com/Jiang831/Mihomo-Tailscale-Core/releases/download/v1.0.12/luci-app-mt-openclash_1.2.1_all.ipk) | 1.2.1 |
 
-独立核心、旁路由核心和通用模块沿用 v1.0.10，无需重复安装。
+独立核心、旁路由核心和通用模块沿用 v1.0.11，无需重复安装。
 
-[版本资料](docs/releases/v1.0.11/README.md)
+[版本资料](docs/releases/v1.0.12/README.md)
 
 Windows 客户端基于 Clash Verge Rev。Android 客户端基于 ClashMetaForAndroid，并整合 ClashMeta-T 的 Android 适配。本项目为独立第三方发行。
 
