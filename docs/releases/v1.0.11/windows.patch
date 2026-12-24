@@ -1,0 +1,326 @@
+diff --git a/scripts/unified/Fixtures.cs b/scripts/unified/Fixtures.cs
+index 49a6d34b3da16c373ef1acfdfc96f646985ad42e..311ea64a9507ce6f6a7cc65109e65d6fd41b4fad 100644
+--- a/scripts/unified/Fixtures.cs
++++ b/scripts/unified/Fixtures.cs
+@@ -8,9 +8,9 @@ partial class Upgrade {
+   try{Run(args);return 0;}catch(Exception e){Console.Error.WriteLine(e);return 1;}
+  }
+  static void Run(string[] a){
+-  string temp=a[0],w=Path.GetFullPath("..");
++  string temp=a[0],w=Path.GetFullPath("../..");
+   Check(!Directory.Exists(temp),"new fixture required");
+-  foreach(string scenario in new[]{"fresh","102","103","104","mixed","105","fault","foreign","unknown","corrupt"}){
++  foreach(string scenario in new[]{"fresh","102","103","104","mixed","105","106","107","fault","foreign","unknown","corrupt"}){
+    string dir=temp+"\\"+scenario;
+    string pf=dir+@"\pf",menu=dir+@"\menu",desk=dir+@"\desk";
+    Directory.CreateDirectory(menu+@"\ClashVerge-T");Directory.CreateDirectory(desk);
+@@ -26,7 +26,14 @@ partial class Upgrade {
+    if(scenario!="fresh"){
+     string src=w+@"\extract-stable-"+(scenario=="103"?"103":"104");
+     foreach(string name in names)Copy(src+"\\"+name,root+"\\"+name);
+-    if(scenario=="105"){
++    if(scenario=="107"){
++     Copy(w+@"\previous-107\clash-verge.exe",app);
++     Copy(w+@"\previous-107\verge-mihomo.exe",core);
++     Copy(core,root+@"\verge-mihomo-alpha.exe");
++     Copy(core,approved+@"\verge-mihomo-alpha.exe");
++     Check(Hash(app)=="A43AD9DD53D99044D8EADF384650CBD50AA27009DC4EB54867A27FD04F12554C" && Hash(core)=="91B9ED4F7C18C765898404333A9AFE8797BDCF0ED03B5DB27332043E62619267","107");
++    }
++    if(scenario=="106"){Copy(w+@"\previous-verge\target\x86_64-pc-windows-msvc\release\clash-verge.exe",app);Check(Hash(app)=="9C084A236FB141FDB2F3784F1966A02016AC477664642AE42D9EC5742285C1DF" && Hash(core)=="3D8F0EE3EB5A968B9BBBB502A430AB2C247695FC14D0C0BA140DC4433DC575A1","106");Directory.CreateDirectory(pf+@"\ClashVerge-T Rollback\1.0.6");File.WriteAllText(pf+@"\ClashVerge-T Rollback\1.0.6\done","prior");} if(scenario=="105"){
+      using(var zip=new GZipStream(File.OpenRead(Environment.GetEnvironmentVariable("PREVIOUS_GZIP")),CompressionMode.Decompress))
+      using(var to=File.Create(app))zip.CopyTo(to);
+      Check(Hash(app)=="A213E73BD7596FC827A4B1257A57A28DF0FDCC334D88ACE395AB80BCD4A939E7","105");
+@@ -81,3 +88,4 @@ partial class Upgrade {
+   }
+  }
+ }
++
+diff --git a/scripts/unified/accepted.json b/scripts/unified/accepted.json
+index d212f1fd2e724ffa342b0fc68b34a099cec94050..d0e77c03bf18e2e9fcd01d3bdd197a2edb9625ae 100644
+--- a/scripts/unified/accepted.json
++++ b/scripts/unified/accepted.json
+@@ -1 +1,12 @@
+-[{"display":"2.6.0.10006","client":"9C084A236FB141FDB2F3784F1966A02016AC477664642AE42D9EC5742285C1DF","core":"3D8F0EE3EB5A968B9BBBB502A430AB2C247695FC14D0C0BA140DC4433DC575A1"}]
++[
++  {
++    "display": "2.6.0.10006",
++    "client": "9C084A236FB141FDB2F3784F1966A02016AC477664642AE42D9EC5742285C1DF",
++    "core": "3D8F0EE3EB5A968B9BBBB502A430AB2C247695FC14D0C0BA140DC4433DC575A1"
++  },
++  {
++    "display": "2.6.0.10007",
++    "client": "A43AD9DD53D99044D8EADF384650CBD50AA27009DC4EB54867A27FD04F12554C",
++    "core": "91B9ED4F7C18C765898404333A9AFE8797BDCF0ED03B5DB27332043E62619267"
++  }
++]
+diff --git a/scripts/unified/prepare.py b/scripts/unified/prepare.py
+index 6a68f936732c747dd9377735c1c3ba5ca577baec..be68b3a6eaf384cba5f133056e0165604585ae1b 100644
+--- a/scripts/unified/prepare.py
++++ b/scripts/unified/prepare.py
+@@ -24,7 +24,7 @@ def prepare():
+     hashes=(windows/'core-hashes.nsh').read_text(encoding='utf-8-sig').upper()
+     assert hashes.count(digests['verge-mihomo.exe'])==2
+     prior=json.loads((base/'accepted.json').read_text(encoding='utf-8-sig'))
+-    prior=[p for p in prior if int(p['display'].split('.')[-1])<build]
++    prior=[p for p in prior if int(p['display'].split('.')[-1])<=build]
+     source=(base/'Upgrade.cs').read_text(encoding='utf-8-sig')
+     def items(seq):return ','.join(json.dumps(x) for x in seq)
+     for key,value in dict(VERSION=version,BUILD=str(build),HASH=sha(client),CORE=digests['verge-mihomo.exe'],
+@@ -92,3 +92,4 @@ SectionEnd
+         import uuid
+         run(work/'Test.exe',repo.parent/('ut-'+uuid.uuid4().hex[:12]),*payload.values())
+ if __name__=='__main__':prepare()
++
+diff --git a/src/components/layout/project-updates.tsx b/src/components/layout/project-updates.tsx
+index 8a8176480768968556e56bc7e173d48776758824..e1b6f62e554651773c351b8c84e458924741386c 100644
+--- a/src/components/layout/project-updates.tsx
++++ b/src/components/layout/project-updates.tsx
+@@ -1,9 +1,9 @@
+-import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, LinearProgress, Stack, Switch, Typography } from '@mui/material'
++import { TextField, Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, LinearProgress, Stack, Switch, Typography } from '@mui/material'
+ import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+ import { useTranslation } from 'react-i18next'
+ import { version } from '@root/package.json'
+ import { useVerge } from '@/hooks/use-verge'
+-import { buildTag, fetchProjectRelease, newer, projectRepo, type ProjectRelease } from '@/services/project-release'
++import { currentSource, saveSource, defaultSource, saveLocal, buildTag, fetchProjectRelease, newer, projectRepo, type ProjectRelease } from '@/services/project-release'
+ import { showNotice } from '@/services/notice-service'
+ import { windowsDisplayName } from '@/utils/app-display-name'
+ import { openExternalUrl } from '@/utils/open-external-url'
+@@ -17,6 +17,8 @@ export function ProjectUpdates({ children }: { children: ReactNode }) {
+   const { verge } = useVerge()
+   const { i18n } = useTranslation()
+   const tr = (zh: string, en: string) => i18n.language.startsWith('zh') ? zh : en
++  const [source,setSource] = useState(() => currentSource())
++  const [badSource,setBadSource] = useState(false)
+   const [visible, setVisible] = useState(false)
+   const [previews, setPreviews] = useState(() => (localStorage.getItem(previewKey) ?? String(buildTag.includes('-'))) === 'true')
+   const [release, setRelease] = useState<ProjectRelease>()
+@@ -55,7 +57,7 @@ export function ProjectUpdates({ children }: { children: ReactNode }) {
+       request.current = null
+     }
+   }, [auto, check])
+-  const available = !!release && newer(release.tag, buildTag)
++  const available = !!release && newer(release.preview ? release.tag : 'v' + release.name.slice('ClashVerge-T-'.length,-'-x64-setup.exe'.length), buildTag)
+   const close = () => { manuallyOpened.current = false; setVisible(false) }
+   return (
+     <updates.Provider value={{ available: available && !error && auto, open: () => { manuallyOpened.current = true; setVisible(true); void check() } }}>
+@@ -73,13 +75,22 @@ export function ProjectUpdates({ children }: { children: ReactNode }) {
+                 setPreviews(value)
+               }} />} label={tr('包括预发行版', 'Include pre-releases')} />
+             </Box>
++            <TextField label={tr('本地发布地址','Local server URL')} value={source} disabled={busy}
++              placeholder={tr('例：http://192.168.1.100/clash/MyClash/','e.g. http://192.168.1.100/clash/MyClash/')}
++              slotProps={{ inputLabel: { shrink: true } }}
++              onChange={e=>{setSource(e.target.value);setBadSource(false)}} error={badSource}
++              helperText={badSource ? tr('请填写 HTTPS 或内网 IPv4 HTTP 地址','Use HTTPS or HTTP with a private IPv4 address') : tr('请换成自己的服务器地址。留空使用 GitHub。填写后本地优先，失败时自动回退 GitHub。更改地址不会更换验签公钥。','Use your own server address. Blank for GitHub. Local first with GitHub fallback. Signing key unchanged.')} />
++            <Stack direction="row">
++              <Button disabled={busy} onClick={()=>{try { setSource(saveSource(source));setBadSource(false);setRelease(undefined);void check() } catch {setBadSource(true)} }}>{tr('保存并检查','Save and check')}</Button>
++              <Button disabled={busy} onClick={()=>{setSource(saveSource(defaultSource));setBadSource(false);setRelease(undefined);void check()}}>{tr('恢复默认','Reset')}</Button>
++            </Stack>
+             {busy ? <LinearProgress /> : error ? (
+               <Alert severity="warning" action={<Button onClick={() => void check()}>{tr('重试','Retry')}</Button>}>
+                 {tr('无法获取编译版更新，请检查网络或前往发布页。','Unable to check for updates. Check your connection or visit Releases.')}
+               </Alert>
+             ) : release && <>
+               <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+-                <Typography variant="h6">{available ? tr('发现新版本','New version') : tr('当前渠道暂无更新','No newer build on this channel')}</Typography>
++                <Chip label={release.local ? tr("本地源","Local") : "GitHub"} /><Typography variant="h6">{available ? tr('发现新版本','New version') : tr('当前渠道暂无更新','No newer build on this channel')}</Typography>
+                 {available && <Chip color="primary" label={release.tag} />}
+                 {available && release.preview && <Chip color="warning" label={tr('预发行','Pre-release')} />}
+               </Stack>
+@@ -94,7 +105,7 @@ export function ProjectUpdates({ children }: { children: ReactNode }) {
+           <Button onClick={() => visit(!error && available && release ? release.page : projectRepo + '/releases')}>{tr('编译版发布页','Releases')}</Button>
+           <Box sx={{ flex: 1 }} />
+           <Button onClick={close}>{tr('关闭','Close')}</Button>
+-          {!busy && !error && available && release && <Button variant="contained" onClick={() => visit(release.download)}>{tr('下载更新','Download update')}</Button>}
++          {!busy && !error && available && release && <Button variant="contained" onClick={async () => { setBusy(true); try { await saveLocal(release) } catch { await visit(release.download) } finally { setBusy(false) } }}>{tr('下载更新','Download update')}</Button>}
+         </DialogActions>
+       </Dialog>}
+     </updates.Provider>
+diff --git a/src/services/local-update.test.mjs b/src/services/local-update.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c08062a5c568295e926abbc14221e2ff98d455e6
+--- /dev/null
++++ b/src/services/local-update.test.mjs
+@@ -0,0 +1,56 @@
++import {readFileSync} from 'node:fs'
++import {join} from 'node:path'
++import {it,expect,vi} from 'vitest'
++import {fetchProjectRelease,saveLocal} from './project-release'
++const lan = vi.hoisted(()=>vi.fn())
++vi.mock('@tauri-apps/plugin-http',()=>({fetch:lan}))
++const dir=join(process.cwd(),'../../../fixtures/updates/clients')
++const read=(url)=>new Response(readFileSync(join(dir,url.split('/updates/clients/')[1])))
++it('uses signed LAN feed first and rejects damaged downloads and signatures',async()=>{
++  vi.stubGlobal('localStorage',{getItem:()=> 'https://nas.example.org/'})
++  const remote=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>new Response(JSON.stringify([{tag_name:'v1.0.9',draft:false,prerelease:false,assets:[{state:'uploaded',name:'ClashVerge-T-1.0.6-x64-setup.exe'}]}])))
++  const check=()=>fetchProjectRelease(false,new AbortController().signal)
++  lan.mockImplementation(read)
++  const local=await check()
++  expect(local.local?.size).toBe(62625268)
++  expect(remote).not.toHaveBeenCalled()
++  lan.mockImplementationOnce(()=>new Response('bad'))
++  await expect(saveLocal(local)).rejects.toThrow('checksum')
++  lan.mockImplementationOnce(read).mockImplementationOnce(()=>new Response('bad'))
++  expect((await check()).local).toBeUndefined()
++  lan.mockRejectedValueOnce(new Error('timeout'))
++  expect((await check()).local).toBeUndefined()
++  expect(remote).toHaveBeenCalledTimes(2)
++  remote.mockRestore();vi.unstubAllGlobals()
++})
++
++
++it('normalizes custom roots and rejects unsafe input',async()=>{
++ const {normalizeSource}=await import('./project-release')
++ expect(normalizeSource('http://10.0.0.8:9000/new/updates/clients/')).toBe('http://10.0.0.8:9000/new/')
++ expect(normalizeSource('https://nas.example.org')).toBe('https://nas.example.org/')
++ for (const s of ['http://example.org','http://127.0.0.1','http://192.168.1.1/../x','https://a@b','https://x?q=1','file:///a']) expect(()=>normalizeSource(s)).toThrow()
++})
++it('persists changed URL, rejects bad changes and restores original without changing trust',async()=>{
++ const {saveSource,currentSource,defaultSource}=await import('./project-release')
++ const values=new Map()
++ vi.stubGlobal('localStorage',{getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)})
++ try {
++  saveSource('http://172.20.2.3:8030/alternate')
++  expect(currentSource()).toBe('http://172.20.2.3:8030/alternate/')
++  expect(()=>saveSource('https://host:0')).toThrow()
++  lan.mockClear()
++  lan.mockImplementation(read)
++  const result=await fetchProjectRelease(false,new AbortController().signal)
++  expect(lan.mock.calls[0][0]).toBe('http://172.20.2.3:8030/alternate/updates/clients/latest.json')
++  expect(result.local.url.startsWith('http://172.20.2.3:8030/alternate/updates/clients/')).toBe(true)
++  saveSource(defaultSource)
++  expect(currentSource()).toBe('')
++  lan.mockClear()
++  const github=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(JSON.stringify([{tag_name:'v1.0.9',draft:false,prerelease:false,assets:[{state:'uploaded',name:'ClashVerge-T-1.0.6-x64-setup.exe'}]}])))
++  expect((await fetchProjectRelease(false,new AbortController().signal)).local).toBeUndefined()
++  expect(lan).not.toHaveBeenCalled()
++  github.mockRestore()
++ } finally {vi.unstubAllGlobals()}
++})
++
+diff --git a/src/services/project-release.ts b/src/services/project-release.ts
+index 3b2231a69323138668eeb1c52dfa3eca15023e4b..7bd7937d36e4e4c21a252e5e1a40528329bc3825 100644
+--- a/src/services/project-release.ts
++++ b/src/services/project-release.ts
+@@ -1,5 +1,5 @@
+ export const projectRepo = 'https://github.com/Jiang831/Mihomo-Tailscale-Core'
+-export const buildTag = 'v1.0.6'
++export const buildTag = 'v1.0.8'
+ export const projectFeed = 'https://api.github.com/repos/Jiang831/Mihomo-Tailscale-Core/releases?per_page=50'
+ 
+ const tagPattern = /^v(\d{1,6})\.(\d{1,6})\.(\d{1,6})(?:-(alpha|beta|rc)\.(\d{1,6}))?$/
+@@ -20,6 +20,7 @@ export type ProjectRelease = {
+   tag: string
+   page: string
+   download: string
++  local?: { sha: string; size: number; url: string }
+   preview: boolean
+   notes: string
+   name: string
+@@ -87,6 +88,11 @@ export async function fromRepository(previews: boolean, signal: AbortSignal) {
+ }
+ 
+ export async function fetchProjectRelease(previews: boolean, signal: AbortSignal) {
++  try {
++    return await localRelease(signal)
++  } catch {
++    if (signal.aborted) throw Error('aborted')
++  }
+   try {
+     const res = await read(projectFeed, AbortSignal.any([signal, AbortSignal.timeout(6500)]))
+     return selectWindowsRelease(await res.json(), previews)
+@@ -95,3 +101,77 @@ export async function fetchProjectRelease(previews: boolean, signal: AbortSignal
+     return fromRepository(previews, signal)
+   }
+ }
++
++export const defaultSource: string = ''
++const sourceKey = 'clashverge-t.update-root'
++export function normalizeSource(input: string) {
++  if (!input.trim()) return ''
++  const raw=input.trim().replace(/\/+$/, '').replace(/\/updates\/clients$/, '')
++  if (!/^https?:\/\/[a-zA-Z0-9.-]+(:[0-9]{1,5})?(\/[a-zA-Z0-9._~-]+)*$/.test(raw) || /\/\.{1,2}(\/|$)/.test(raw)) throw Error('URL')
++  const u=new URL(raw)
++  if (u.port==='0' || u.hostname!==raw.split('/')[2].split(':')[0].toLowerCase()) throw Error('host')
++  if (u.protocol==='http:' && !/^(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(u.hostname)) throw Error('LAN')
++  return raw+'/'
++}
++export function currentSource(){
++  return normalizeSource(globalThis.localStorage?.getItem(sourceKey) || defaultSource)
++}
++export function saveSource(input: string){
++  const value=normalizeSource(input || defaultSource)
++  localStorage.setItem(sourceKey,value)
++  return value
++}
++async function localBytes(path: string, limit: number, signal: AbortSignal) {
++  const { fetch } = await import('@tauri-apps/plugin-http')
++  const res = await fetch(path, {signal, maxRedirections: 0, connectTimeout: 2200})
++  if (res.status !== 200 || !res.body || Number(res.headers.get('content-length')) > limit) throw Error('source')
++  const reader = res.body.getReader()
++  const buffer = new Uint8Array(limit)
++  let pos = 0
++  try {
++    while (true) {
++      const {done, value} = await reader.read()
++      if (done) break
++      buffer.set(value, pos)
++      pos += value.length
++    }
++  } finally { await reader.cancel() }
++  return buffer.slice(0,pos)
++}
++async function sha256(bytes: Uint8Array<ArrayBuffer>) {
++  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)), b => b.toString(16).padStart(2,'0')).join('')
++}
++export async function localRelease(parent: AbortSignal): Promise<ProjectRelease> {
++  const signal = AbortSignal.any([parent,AbortSignal.timeout(4500)])
++  const root = currentSource()
++  if (!root) throw Error('GitHub')
++  const base = root + 'updates/clients/'
++  const bytes = await localBytes(base+'latest.json',524288,signal)
++  const signature = await localBytes(base+await sha256(bytes)+'.sig',512,signal)
++  const algorithm = 'RSASSA-PKCS1-v1_5'
++  const key = await crypto.subtle.importKey('spki',Uint8Array.from(atob('MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAqcdnscs1V+v3qV2AZJgIFwbKeawCx7weQ+TpGms5Hx28G/ZYejhPziEw95x5+zToiHzkFDPi+nmgTKDSm7lirH7kk8ucHtZ1cZiOECqGn039+IaPgLHU3Vu4zYBoaj2iRMc7hOqob5vpI2FzuJN93Fce5G/CMcUH3/Fx7Ww/Tim6OhMfx+ZlaTlDJLQJWssrF5ghTtr5jbb8TDO2fwvVRBrAlYkKI0ilIXLlzUa/BS1YkEYod/azINgzRkFPObp5K2vftMduMqjGRjDVLiiPVA15wuHbe5EDtr/lwhe/DPP9mh9WdjVvq8kDj9xW7dI/s8JPl2rqw1R8wlP4K4mtJodt0nwjBg7ssfuuEcvnokDVPdby9f+ySTDnDerFsCG3MeeVCnBnUFagA4k+YW+DGl5dq42VXGfEvio66q+02cX/PD/5YmPsqmy5Zbh6TXnDhbou7B0eJZfhrkJuNYnN0KW4dLJzZe1YZFBy2m3j8vDF1mQBOXIzS1etbP06E2/5AgMBAAE='), c => c.charCodeAt(0)),{name:algorithm,hash:'SHA-256'},false,['verify'])
++  if (!await crypto.subtle.verify(algorithm,key,signature,bytes)) throw Error('signature')
++  const doc = JSON.parse(new TextDecoder().decode(bytes))
++  const a = doc.clients.windows
++  const name = 'ClashVerge-T-'+a.version+'-x64-setup.exe'
++  const stable = /^v\d{1,6}\.\d{1,6}\.\d{1,6}$/
++  if (doc.schema !== 1 || !stable.test(doc.release) || !stable.test('v'+a.version) ||
++      name !== a.name || !/^[a-f0-9]{64}$/.test(a.sha256) || a.path !== a.sha256+'/'+name ||
++      !Number.isSafeInteger(a.size) || a.size < 1 || a.size > 268435456) throw Error('metadata')
++  return {name,tag:'v'+a.version,preview:false,notes:'局域网 · MyClash',
++    page:projectRepo+'/releases/tag/'+doc.release,download:projectRepo+'/releases/download/'+doc.release+'/'+name,
++    local:{url:base+a.path,sha:a.sha256,size:a.size}}
++}
++export async function saveLocal(release: ProjectRelease) {
++  if (!release.local) throw Error('GitHub')
++  const {url,sha,size} = release.local
++  const bytes = await localBytes(url,size,AbortSignal.timeout(90000))
++  if (bytes.length !== size || await sha256(bytes) !== sha) throw Error('checksum')
++  const link = document.createElement('a')
++  link.href = URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}))
++  link.download = release.name
++  document.body.appendChild(link)
++  link.click()
++  link.remove()
++  setTimeout(() => URL.revokeObjectURL(link.href),60000)
++}
+diff --git a/vitest.config.mts b/vitest.config.mts
+index 81f3adac748dec36d3f17f095c1c4d842ff6c033..eb54af9621b2a6a72735f2c8fc93cbde60a66c50 100644
+--- a/vitest.config.mts
++++ b/vitest.config.mts
+@@ -13,8 +13,9 @@ export default defineConfig({
+     OS_PLATFORM: `"${process.platform}"`,
+   },
+   test: {
+-    include: ['tests/**/*.test.ts', 'src/**/*.test.ts'],
++    include: ['tests/**/*.test.ts', 'src/**/*.test.ts', 'src/services/local-update.test.mjs'],
+     environment: 'node',
+     restoreMocks: true,
+   },
+ })
++
