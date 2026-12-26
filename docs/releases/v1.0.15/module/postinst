@@ -1,0 +1,34 @@
+#!/bin/sh
+set -eu
+umask 077
+test -z "${IPKG_INSTROOT:-}" || exit 1
+M=/etc/mt-openclash
+D=/usr/share/mt-core
+U=$M/upgrade204
+L=/usr/lib/lua/luci/view/openclash
+J=/www/luci-static/resources/openclash/js/status.js
+S=/usr/share/openclash/openclash.sh
+test ! -L "$U"
+test ! -e "$M/pair/pending"
+(cd "$M/providers";sha256sum -c files.sha >/dev/null;bash -n handler.sh;test -x adapter)
+(cd "$D";sha256sum -c files.sha >/dev/null)
+test ! -e "$U"
+case "$("$D/mode.sh" info | cut -d' ' -f1)" in on|off) ;;*) exit 1;;esac
+# Migrate only the feed suffix. Preserve the authority, custom prefix,
+# verification key and policy. Reinstalling must leave migrated URLs intact.
+for f in "$M/source.url" "$M/source.default";do
+ test ! -L "$f"
+ [ -s "$f" ] || continue
+ base=$(cat "$f")
+ case "$base" in
+  */router2/updates/openclash/) root=${base%/router2/updates/openclash/};;
+  */updates/openclash2/) root=${base%/updates/openclash2/};;
+  *) continue;;
+ esac
+ tmp=$(mktemp "$M/.source.XXXXXX")
+ printf '%s' "$root/updates/openclash/" >"$tmp"
+ chmod 600 "$tmp"
+ mv -f "$tmp" "$f"
+done
+/etc/init.d/mt-openclash enable
+/etc/init.d/mt-openclash restart
