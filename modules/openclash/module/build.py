@@ -30,7 +30,7 @@ License: GPL-3.0-only
 Description: Manual core management and local integration repair for OpenClash on x86_64.
 """
 ctrl={'control':(control.encode(),0o644)}
-for n in ['postinst','prerm']:ctrl[n]=((root/n).read_bytes(),0o755)
+for n in ['preinst','postinst','prerm']:ctrl[n]=((root/n).read_bytes(),0o755)
 buf=tgz({'debian-binary':(b'2.0\n',0o644),'control.tar.gz':(tgz(ctrl),0o644),'data.tar.gz':(tgz(files),0o644)})
 if (root/name).exists() and (root/name).read_bytes()!=buf: raise ValueError('same version conflict')
 (root/name).write_bytes(buf)

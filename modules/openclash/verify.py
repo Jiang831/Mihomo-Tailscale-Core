@@ -12,4 +12,10 @@ with tarfile.open(ipk) as pkg:
   for line in lines:
    h,n=line.split('  /')
    assert sha(t.extractfile('./'+n).read())==h==sha((m/'files'/n).read_bytes())
-print('IPK verified',len(lines))
+ with tarfile.open(fileobj=io.BytesIO(pkg.extractfile('./control.tar.gz').read())) as c:
+  for name in ('preinst','postinst','prerm'):
+   entry=c.getmember('./'+name)
+   assert entry.mode==0o755 and c.extractfile(entry).read()==(m/name).read_bytes()
+  assert ('Version: '+meta['version']+'\n').encode() in c.extractfile('./control').read()
+assert meta['size']==ipk.stat().st_size
+print('control scripts and metadata OK')

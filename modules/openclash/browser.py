@@ -11,7 +11,7 @@ window.confirm=()=>{throw Error('native')};
 window.fetch=async(_,o)=>{
  const b=Object.fromEntries(o.body),op=b.op;ops.push(op);
  if(op==='src_save'&&!fault)state={mode:b.mode,url:b.url.replace(/\\/+$/,'')+'/updates/openclash/'};
- return {ok:fault!=='403',json:async()=>op==='status'?{mode:'on',health:'ok',code:'idle',pin:'abc',module:'2.0.3',previous:{version:'2.0.2',size:1024},saved:{tag:'local',version:'1',size:1024,sha:'abc'},plugin:'0.48.002',layer:'on',core:'on'}:{...state,ok:true,plan:'test',fp:'a'.repeat(256),id:'1',offset:1}}
+ return {ok:fault!=='403',json:async()=>op==='status'?{mode:'on',health:'ok',code:'idle',pin:'abc',module:'2.0.4',previous:{version:'2.0.3',size:1024},saved:{tag:'local',version:'1',size:1024,sha:'abc'},plugin:'0.48.002',layer:'on',core:'on'}:{...state,ok:true,plan:'test',fp:'a'.repeat(256),id:'1',offset:1}}
 };
 </script>"""
 post="""<script>

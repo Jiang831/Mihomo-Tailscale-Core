@@ -1,0 +1,85 @@
+#!/bin/sh
+set -eu
+umask 077
+stop(){ echo "mt-openclash: $*" >&2; exit 1; }
+regular(){ test -f "$1" && test ! -L "$1" && test -s "$1" || stop "missing or unsafe $1"; }
+hash(){ regular "$1"; sha256sum "$1" | cut -d' ' -f1; }
+check(){ regular "$1"; test "$(hash "$1")" = "$2" || stop "checksum mismatch $1"; }
+test -z "${IPKG_INSTROOT:-}" || stop "live upgrade only"
+M=/etc/mt-openclash
+D=/usr/share/mt-core
+V=$M/pair
+P=$M/packages
+C=/etc/openclash/core/clash_meta
+S=/usr/share/openclash/openclash.sh
+L=/usr/lib/lua/luci/view/openclash
+J=/www/luci-static/resources/openclash/js/status.js
+for dir in "$M" "$D" "$P" "$M/providers" "$V" "$M/original" "$M/migration";do test ! -L "$dir" || stop "unsafe directory";done
+regular "$D/version"
+old=$(cat "$D/version")
+test "$old" = "$(cat "$P/current.version")" || stop "package state mismatch"
+check "$P/current.ipk" "$(cat "$P/current.sha")"
+if [ "${MT204_CHECK_ONLY:-0}" != 1 ] && [ "$old" != 2.0.4 ];then
+ test "$(cat "$P/next.version")" = 2.0.4 || stop "use the managed module updater"
+ check "$P/next.ipk" "$(cat "$P/next.sha")"
+fi
+(cd "$D";sha256sum -c files.sha >/dev/null)
+(cd "$M/providers";sha256sum -c files.sha >/dev/null; bash -n handler.sh;test -x adapter)
+test ! -e "$V/pending" && test ! -L "$V/pending" || stop "unfinished switch"
+test ! -e "$M/upgrade204" && test ! -L "$M/upgrade204" || stop "inspect prior migration"
+case "$old" in
+ 2.0.[0-4])
+  regular "$V/current"
+  read -r stock base hook <"$V/current"
+  for h in "$stock" "$base" "$hook" "$(cat "$D/known")";do
+   echo "$h" | grep -Eq '^[0-9a-f]{64}$'
+   check "$V/$h" "$h"
+  done
+  case "$("$D/mode.sh" info | cut -d' ' -f1)" in on|off) exit 0;;*) stop "inconsistent pair";;esac;;
+ 1.0.0|1.1.0|1.2.0|1.2.1) ;;
+ *) stop "unsupported source version";;
+esac
+test ! -e "$V" || stop "existing pair requires manual review"
+regular "$M/managed.sha"
+sha256sum "$S" "$L/update.htm" "$L/status.htm" "$J" | cmp - "$M/managed.sha"
+stock=882274010f4fe8b937c3c3b8e669e0c5f64b1e396a917dd5514aaceb3ef2414b
+base=64214ab550a69345323fc91a924ed99f9e35c4a658c72dcb862ae1ed17867082
+hook=77bf8bc61cf115b5be0325fe26786e3293d6540b3767159f7a0c0b5e7b71bb39
+known=f38f8710bfe80003c21dff5339d7f3fc6618b22e7adaf7775cb3508e69748027
+check "$C" "$known"
+check "$S" "$hook"
+test "$(cat "$D/known")" = "$known"
+regular "$D/installed"
+check "$M/migration/official" "$stock"
+t=$(mktemp -d "$M/.upgrade204.XXXXXX")
+trap 'rm -rf "$t"' EXIT
+mkdir "$t/pair"
+save(){
+ src=$M/original/$1
+ if [ -f "$M/migration/$1" ];then src=$M/migration/$1;fi
+ check "$src" "$2"
+ cp "$src" "$t/$1"
+ check "$t/$1" "$2"
+}
+save page a4d7eba7a9af302861c980f717b309b879e775972117f821323227eed22c1c0b
+save status 3f11941683918788e91913b7e242f1f10c62f5a0eae67ef95e38abd0b2d91a55
+save js 5e1711dba3fc1942d416d932913ae5c5fe49422c7be705cd3d6b6d97f8cfa254
+save sub "$base"
+cp "$t/sub" "$t/pair/$base"
+cp "$S" "$t/pair/$hook"
+cp "$C" "$t/pair/$known"
+cp "$M/migration/official" "$t/pair/$stock"
+for h in "$stock" "$base" "$hook" "$known";do check "$t/pair/$h" "$h";chmod 755 "$t/pair/$h";done
+echo "$stock $base $hook" >"$t/pair/current"
+cp -p "$L/update.htm" "$t/page.old"
+cp -p "$L/status.htm" "$t/status.old"
+cp -p "$J" "$t/js.old"
+cp -p "$S" "$t/sub.old"
+cp "$M/managed.sha" "$t/live.sha"
+cp "$P/current.ipk" "$t/previous.ipk"
+cp "$D/known" "$D/installed" "$t/"
+(cd "$t";sha256sum page status js sub *.old live.sha known installed previous.ipk pair/* >migration.sha;sha256sum -c migration.sha >/dev/null)
+sha256sum -c "$t/live.sha" >/dev/null
+if [ "${MT204_CHECK_ONLY:-0}" = 1 ];then echo "migration ready";exit 0;fi
+mv "$t" "$M/upgrade204"
+trap - EXIT
