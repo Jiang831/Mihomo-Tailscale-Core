@@ -1,0 +1,62 @@
+{
+  "android": {
+    "repo": "MetaCubeX/ClashMetaForAndroid",
+    "tag": "v2.11.38",
+    "commit": "da9ca8684a3e6e41598515491106ab4257adef4e",
+    "application_base": "da9ca8684a3e6e41598515491106ab4257adef4e",
+    "scope": "android"
+  },
+  "clash_verge_rev": {
+    "repo": "clash-verge-rev/clash-verge-rev",
+    "tag": "v2.6.0",
+    "commit": "a5f58a7f5a95eb59cba5e6b7bbe3bb858185c8fd",
+    "scope": "windows"
+  },
+  "clash_verge_service": {
+    "repo": "clash-verge-rev/clash-verge-service-ipc",
+    "tag": "v2.8.2",
+    "commit": "3e06ff153e9cb19ae20e0a61f861b371d3f7b2aa",
+    "scope": "windows"
+  },
+  "mihomo": {
+    "repo": "MetaCubeX/mihomo",
+    "tag": "v1.19.35",
+    "commit": "af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0",
+    "scope": "shared_core"
+  },
+  "tailscale_fork": {
+    "repo": "MetaCubeX/tailscale",
+    "branch": "main",
+    "commit": "ff0ecd81818198276db45f60d6912b4ef518fac4",
+    "scope": "shared_core"
+  },
+  "tailscale_official": {
+    "repo": "tailscale/tailscale",
+    "tag": "v1.106.7",
+    "commit": "d2641f8fb86254fe12d145ff57e6846603ef0257",
+    "scope": "security_reference"
+  },
+  "router": {
+    "repo": "MetaCubeX/mihomo",
+    "commit": "bc76c1398c6e70089367a30169d0df7c7f77c42d",
+    "version": "alpha-gbc76c13",
+    "patch_sha256": "323198a1f08f276875b6dc5b7a32312484743428a34648bbd903cce1f2d7edbc"
+  },
+  "management_module": {
+    "name": "luci-app-mt-openclash_2.0.9_all.ipk",
+    "version": "2.0.9",
+    "sha256": "d1f5d52d845eee0331b02abc87570439e5191e3d8f3977540e293ef4b2e470a0",
+    "size": 27180
+  },
+  "terminal_release": {
+    "version": "v1.0.14",
+    "windows": "1.0.9",
+    "android": "2.11.42",
+    "patches": {
+      "android-core.patch": "e41dc8e8579850675c911187db0990aa3767b135b873af6fc3f553f2191f7739",
+      "android.patch": "7822bc68cc0b3116b6a2075a48a6ce1970f4f3a2bae872f2de82c2573141ebd3",
+      "windows-core.patch": "8e51d06f1525f39ad11c182d6bbd8d1642244908f0d1f3691e1aa1932129cb19",
+      "windows.patch": "42b7d2642145710e1ea84045fb835cfffe7734fa5d1ce05732ffd91492820abb"
+    }
+  }
+}

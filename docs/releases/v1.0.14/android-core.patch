@@ -1,0 +1,1022 @@
+diff --git a/adapter/neo_crypto.go b/adapter/neo_crypto.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..dd3c959819b3967080812582e7545f6f5efe5aff
+--- /dev/null
++++ b/adapter/neo_crypto.go
+@@ -0,0 +1,137 @@
++package adapter
++
++import (
++	"bytes"
++	"crypto/aes"
++	"crypto/cipher"
++	"crypto/hmac"
++	"crypto/sha256"
++	"encoding/base64"
++	"fmt"
++	"strings"
++
++	"github.com/metacubex/mihomo/common/structure"
++)
++
++var (
++	neoFieldEncKey = []byte{
++		1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
++		17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
++	}
++	neoFieldMacKey = []byte{
++		33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
++		49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64,
++	}
++)
++
++// AesCtrHmacDecrypt decrypts a Base64URL-encoded payload produced by the Neo
++// field/subscription envelope:
++//
++//	raw = nonce(8B) || ciphertext || HMAC-SHA256(FIELD_MAC, nonce || ciphertext)[0:8]
++//	IV  = nonce(8B) || 0x00*8
++func AesCtrHmacDecrypt(encoded string) (string, error) {
++	raw, err := base64.URLEncoding.DecodeString(encoded)
++	if err != nil {
++		return "", fmt.Errorf("base64 decode failed: %w", err)
++	}
++	if len(raw) < 16 {
++		return "", fmt.Errorf("ciphertext too short")
++	}
++
++	payload := raw[:len(raw)-8]
++	tag := raw[len(raw)-8:]
++	nonce := raw[:8]
++	ciphertext := raw[8 : len(raw)-8]
++
++	mac := hmac.New(sha256.New, neoFieldMacKey)
++	mac.Write(payload)
++	expected := mac.Sum(nil)[:8]
++	if !hmac.Equal(expected, tag) {
++		return "", fmt.Errorf("tag verification failed")
++	}
++
++	block, err := aes.NewCipher(neoFieldEncKey)
++	if err != nil {
++		return "", fmt.Errorf("aes cipher creation failed: %w", err)
++	}
++
++	iv := make([]byte, aes.BlockSize)
++	copy(iv[:8], nonce)
++
++	plaintext := make([]byte, len(ciphertext))
++	cipher.NewCTR(block, iv).XORKeyStream(plaintext, ciphertext)
++	return string(plaintext), nil
++}
++
++// TryDecrypt attempts Neo field decryption and falls back to the original
++// plaintext string if the input is empty or not valid authenticated ciphertext.
++func TryDecrypt(value string) (string, bool) {
++	if value == "" {
++		return value, false
++	}
++	decrypted, err := AesCtrHmacDecrypt(value)
++	if err != nil {
++		return value, false
++	}
++	return decrypted, true
++}
++
++// TryDecryptBytes decrypts a whole encrypted YAML config buffer when valid.
++func TryDecryptBytes(data []byte) ([]byte, bool) {
++	trimmed := bytes.TrimSpace(data)
++	if len(trimmed) == 0 {
++		return data, false
++	}
++	decrypted, ok := TryDecrypt(string(trimmed))
++	if !ok {
++		return data, false
++	}
++	return []byte(decrypted), true
++}
++
++func tryDecryptField(dst *string) {
++	if dst == nil || *dst == "" {
++		return
++	}
++	if decrypted, ok := TryDecrypt(*dst); ok {
++		*dst = decrypted
++	}
++}
++
++// decryptProxyStringFields lazily clones mapping and decrypts matching string
++// fields (normalized with structure.DefaultKeyReplacer and case-insensitive).
++func decryptProxyStringFields(mapping map[string]any, keys ...string) map[string]any {
++	var cloned map[string]any
++	for k, v := range mapping {
++		matched := false
++		normalized := structure.DefaultKeyReplacer.Replace(k)
++		for _, target := range keys {
++			if strings.EqualFold(normalized, target) {
++				matched = true
++				break
++			}
++		}
++		if !matched {
++			continue
++		}
++		strVal, ok := v.(string)
++		if !ok {
++			continue
++		}
++		decrypted, changed := TryDecrypt(strVal)
++		if !changed {
++			continue
++		}
++		if cloned == nil {
++			cloned = make(map[string]any, len(mapping))
++			for origK, origV := range mapping {
++				cloned[origK] = origV
++			}
++		}
++		cloned[k] = decrypted
++	}
++	if cloned != nil {
++		return cloned
++	}
++	return mapping
++}
+diff --git a/adapter/neo_crypto_test.go b/adapter/neo_crypto_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..e19fe7e93864a0057c91d401bd058d60bd81890a
+--- /dev/null
++++ b/adapter/neo_crypto_test.go
+@@ -0,0 +1,76 @@
++package adapter
++
++import (
++	"crypto/aes"
++	"crypto/cipher"
++	"crypto/hmac"
++	"crypto/sha256"
++	"encoding/base64"
++	"testing"
++)
++
++func encryptNeoFieldForTest(plaintext string, nonce []byte) string {
++	block, err := aes.NewCipher(neoFieldEncKey)
++	if err != nil {
++		panic(err)
++	}
++	iv := make([]byte, aes.BlockSize)
++	copy(iv[:8], nonce[:8])
++	ct := make([]byte, len(plaintext))
++	cipher.NewCTR(block, iv).XORKeyStream(ct, []byte(plaintext))
++
++	payload := append(append([]byte{}, nonce[:8]...), ct...)
++	mac := hmac.New(sha256.New, neoFieldMacKey)
++	mac.Write(payload)
++	tag := mac.Sum(nil)[:8]
++	return base64.URLEncoding.EncodeToString(append(payload, tag...))
++}
++
++func TestAesCtrHmacDecryptAndFallback(t *testing.T) {
++	nonce := []byte{0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80}
++	secret := "node1.example.com"
++	enc := encryptNeoFieldForTest(secret, nonce)
++
++	got, ok := TryDecrypt(enc)
++	if !ok || got != secret {
++		t.Fatalf("TryDecrypt(%q) = (%q, %v), want (%q, true)", enc, got, ok, secret)
++	}
++
++	// Plaintext must pass through unchanged.
++	plain := "plain-password-123"
++	got, ok = TryDecrypt(plain)
++	if ok || got != plain {
++		t.Fatalf("TryDecrypt(plaintext) = (%q, %v), want (%q, false)", got, ok, plain)
++	}
++
++	// Tampered tag must fail authentication and fall back.
++	tampered := enc[:len(enc)-2] + "AA"
++	if _, err := AesCtrHmacDecrypt(tampered); err == nil {
++		t.Fatalf("expected authentication error on tampered ciphertext")
++	}
++}
++
++func TestDecryptProxyStringFields(t *testing.T) {
++	nonce := []byte{1, 2, 3, 4, 5, 6, 7, 8}
++	encServer := encryptNeoFieldForTest("1.2.3.4", nonce)
++	encSNI := encryptNeoFieldForTest("cdn.example.com", nonce)
++
++	orig := map[string]any{
++		"name":   "HK-01",
++		"type":   "nexo",
++		"server": encServer,
++		"SNI":    encSNI,
++		"port":   443,
++	}
++	res := decryptProxyStringFields(orig, "server", "sni")
++	if res["server"] != "1.2.3.4" {
++		t.Fatalf("server = %v, want 1.2.3.4", res["server"])
++	}
++	if res["SNI"] != "cdn.example.com" {
++		t.Fatalf("SNI = %v, want cdn.example.com", res["SNI"])
++	}
++	// Original map must not be mutated.
++	if orig["server"] != encServer {
++		t.Fatalf("original map was mutated")
++	}
++}
+diff --git a/adapter/outbound/nexo.go b/adapter/outbound/nexo.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..1ce3f854b79078c4b4c8d8c0a303fdac356c6ce5
+--- /dev/null
++++ b/adapter/outbound/nexo.go
+@@ -0,0 +1,393 @@
++package outbound
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"net"
++	"strconv"
++	"strings"
++
++	N "github.com/metacubex/mihomo/common/net"
++	"github.com/metacubex/mihomo/component/ca"
++	"github.com/metacubex/mihomo/component/ech"
++	tlsC "github.com/metacubex/mihomo/component/tls"
++	C "github.com/metacubex/mihomo/constant"
++	"github.com/metacubex/mihomo/transport/gun"
++	"github.com/metacubex/mihomo/transport/jls"
++	"github.com/metacubex/mihomo/transport/restls"
++	"github.com/metacubex/mihomo/transport/shadowsocks/core"
++	"github.com/metacubex/mihomo/transport/shadowtls"
++	"github.com/metacubex/mihomo/transport/trojan"
++	"github.com/metacubex/mihomo/transport/vmess"
++
++	"github.com/metacubex/http"
++	"github.com/metacubex/tls"
++)
++
++type Nexo struct {
++	*Base
++	option      *NexoOption
++	hexPassword [trojan.KeyLength]byte
++
++	// for gun mux
++	gunClient *gun.Client
++
++	echConfig       *ech.Config
++	shadowTLSConfig *shadowtls.Config
++	restlsConfig    *restls.Config
++	jlsConfig       *jls.Config
++	realityConfig   *tlsC.RealityConfig
++
++	ssCipher core.Cipher
++}
++
++type NexoOption struct {
++	BasicOption
++	Name              string           `proxy:"name"`
++	Server            string           `proxy:"server"`
++	Port              int              `proxy:"port"`
++	Password          string           `proxy:"password"`
++	ALPN              []string         `proxy:"alpn,omitempty"`
++	SNI               string           `proxy:"sni,omitempty"`
++	SkipCertVerify    bool             `proxy:"skip-cert-verify,omitempty"`
++	NameCertVerify    string           `proxy:"name-cert-verify,omitempty"`
++	Fingerprint       string           `proxy:"fingerprint,omitempty"`
++	Certificate       string           `proxy:"certificate,omitempty"`
++	PrivateKey        string           `proxy:"private-key,omitempty"`
++	UDP               bool             `proxy:"udp,omitempty"`
++	Network           string           `proxy:"network,omitempty"`
++	ECHOpts           ECHOptions       `proxy:"ech-opts,omitempty"`
++	ShadowTLSOpts     ShadowTLSOptions `proxy:"shadow-tls-opts,omitempty"`
++	RestlsOpts        RestlsOptions    `proxy:"restls-opts,omitempty"`
++	JLSOpts           JLSOptions       `proxy:"jls-opts,omitempty"`
++	RealityOpts       RealityOptions   `proxy:"reality-opts,omitempty"`
++	GrpcOpts          GrpcOptions      `proxy:"grpc-opts,omitempty"`
++	WSOpts            WSOptions        `proxy:"ws-opts,omitempty"`
++	SSOpts            NexoSSOption     `proxy:"ss-opts,omitempty"`
++	ClientFingerprint string           `proxy:"client-fingerprint,omitempty"`
++}
++
++type NexoSSOption struct {
++	Enabled  bool   `proxy:"enabled,omitempty"`
++	Method   string `proxy:"method,omitempty"`
++	Password string `proxy:"password,omitempty"`
++}
++
++func (n *Nexo) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.Metadata) (_ net.Conn, err error) {
++	switch n.option.Network {
++	case "ws":
++		host, port, _ := net.SplitHostPort(n.addr)
++
++		wsOpts := &vmess.WebsocketConfig{
++			Host:                     host,
++			Port:                     port,
++			Path:                     n.option.WSOpts.Path,
++			MaxEarlyData:             n.option.WSOpts.MaxEarlyData,
++			EarlyDataHeaderName:      n.option.WSOpts.EarlyDataHeaderName,
++			V2rayHttpUpgrade:         n.option.WSOpts.V2rayHttpUpgrade,
++			V2rayHttpUpgradeFastOpen: n.option.WSOpts.V2rayHttpUpgradeFastOpen,
++			ClientFingerprint:        n.option.ClientFingerprint,
++			ECHConfig:                n.echConfig,
++			Headers:                  http.Header{},
++		}
++
++		if n.option.SNI != "" {
++			wsOpts.Host = n.option.SNI
++		}
++
++		if len(n.option.WSOpts.Headers) != 0 {
++			for key, value := range n.option.WSOpts.Headers {
++				wsOpts.Headers.Add(key, value)
++			}
++		}
++
++		alpn := trojan.DefaultWebsocketALPN
++		if n.option.ALPN != nil {
++			alpn = n.option.ALPN
++		}
++
++		if n.shadowTLSConfig != nil || n.restlsConfig != nil || n.jlsConfig != nil {
++			c, err = vmess.StreamTLSConn(ctx, c, &vmess.TLSConfig{
++				Host:              n.option.SNI,
++				SkipCertVerify:    n.option.SkipCertVerify,
++				NameCertVerify:    n.option.NameCertVerify,
++				FingerPrint:       n.option.Fingerprint,
++				Certificate:       n.option.Certificate,
++				PrivateKey:        n.option.PrivateKey,
++				ClientFingerprint: n.option.ClientFingerprint,
++				NextProtos:        []string{"http/1.1"},
++				ShadowTLS:         n.shadowTLSConfig,
++				Restls:            n.restlsConfig,
++				JLS:               n.jlsConfig,
++			})
++			if err != nil {
++				return nil, err
++			}
++		} else {
++			wsOpts.TLS = true
++			wsOpts.TLSConfig, err = ca.GetTLSConfig(ca.Option{
++				TLSConfig: &tls.Config{
++					NextProtos:         alpn,
++					MinVersion:         tls.VersionTLS12,
++					InsecureSkipVerify: n.option.SkipCertVerify,
++					ServerName:         n.option.SNI,
++				},
++				Fingerprint:    n.option.Fingerprint,
++				NameCertVerify: n.option.NameCertVerify,
++				Certificate:    n.option.Certificate,
++				PrivateKey:     n.option.PrivateKey,
++			})
++			if err != nil {
++				return nil, err
++			}
++		}
++
++		c, err = vmess.StreamWebsocketConn(ctx, c, wsOpts)
++	case "grpc":
++		break // already handled in dialContext
++	default:
++		alpn := trojan.DefaultALPN
++		if n.option.ALPN != nil {
++			alpn = n.option.ALPN
++		}
++		tlsConfig := &vmess.TLSConfig{
++			Host:              n.option.SNI,
++			SkipCertVerify:    n.option.SkipCertVerify,
++			NameCertVerify:    n.option.NameCertVerify,
++			FingerPrint:       n.option.Fingerprint,
++			Certificate:       n.option.Certificate,
++			PrivateKey:        n.option.PrivateKey,
++			ClientFingerprint: n.option.ClientFingerprint,
++			NextProtos:        alpn,
++			ECH:               n.echConfig,
++			ShadowTLS:         n.shadowTLSConfig,
++			Restls:            n.restlsConfig,
++			JLS:               n.jlsConfig,
++			Reality:           n.realityConfig,
++		}
++		if metadata != nil && metadata.NetWork == C.TCP &&
++			n.echConfig == nil && n.realityConfig == nil &&
++			n.shadowTLSConfig == nil && n.restlsConfig == nil && n.jlsConfig == nil {
++			tlsConfig.Rand = &nexoTLSRandom{}
++		}
++		c, err = vmess.StreamTLSConn(ctx, c, tlsConfig)
++	}
++	if err != nil {
++		return nil, err
++	}
++
++	return n.streamConnContext(ctx, c, metadata)
++}
++
++func (n *Nexo) streamConnContext(ctx context.Context, c net.Conn, metadata *C.Metadata) (_ net.Conn, err error) {
++	if n.ssCipher != nil {
++		c = n.ssCipher.StreamConn(c)
++	}
++
++	if ctx.Done() != nil {
++		done := N.SetupContextForConn(ctx, c)
++		defer done(&err)
++	}
++	command := trojan.CommandTCP
++	if metadata.NetWork == C.UDP {
++		command = trojan.CommandUDP
++	}
++	err = trojan.WriteHeader(c, n.hexPassword, command, serializesSocksAddr(metadata))
++	return c, err
++}
++
++func (n *Nexo) dialContext(ctx context.Context) (c net.Conn, err error) {
++	switch n.option.Network {
++	case "grpc": // gun transport
++		return n.gunClient.Dial()
++	default:
++	}
++	return n.dialer.DialContext(ctx, "tcp", n.addr)
++}
++
++// DialContext implements C.ProxyAdapter
++func (n *Nexo) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {
++	c, err := n.dialContext(ctx)
++	if err != nil {
++		return nil, fmt.Errorf("%s connect error: %w", n.addr, err)
++	}
++	defer func(c net.Conn) {
++		safeConnClose(c, err)
++	}(c)
++
++	c, err = n.StreamConnContext(ctx, c, metadata)
++	if err != nil {
++		return nil, fmt.Errorf("%s connect error: %w", n.addr, err)
++	}
++
++	return NewConn(c, n), err
++}
++
++// ListenPacketContext implements C.ProxyAdapter
++func (n *Nexo) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (_ C.PacketConn, err error) {
++	if err = n.ResolveUDP(ctx, metadata); err != nil {
++		return nil, err
++	}
++
++	c, err := n.dialContext(ctx)
++	if err != nil {
++		return nil, fmt.Errorf("%s connect error: %w", n.addr, err)
++	}
++	defer func(c net.Conn) {
++		safeConnClose(c, err)
++	}(c)
++
++	c, err = n.StreamConnContext(ctx, c, metadata)
++	if err != nil {
++		return nil, fmt.Errorf("%s connect error: %w", n.addr, err)
++	}
++
++	pc := trojan.NewPacketConn(c)
++	return NewPacketConn(pc, n), err
++}
++
++// SupportUOT implements C.ProxyAdapter
++func (n *Nexo) SupportUOT() bool {
++	return true
++}
++
++// ProxyInfo implements C.ProxyAdapter
++func (n *Nexo) ProxyInfo() C.ProxyInfo {
++	info := n.Base.ProxyInfo()
++	info.DialerProxy = n.option.DialerProxy
++	return info
++}
++
++// Close implements C.ProxyAdapter
++func (n *Nexo) Close() error {
++	var errs []error
++	if n.gunClient != nil {
++		if err := n.gunClient.Close(); err != nil {
++			errs = append(errs, err)
++		}
++	}
++	return errors.Join(errs...)
++}
++
++func NewNexo(option NexoOption) (*Nexo, error) {
++	addr := net.JoinHostPort(option.Server, strconv.Itoa(option.Port))
++
++	if option.SNI == "" {
++		option.SNI = option.Server
++	}
++
++	n := &Nexo{
++		Base: NewBase(BaseOption{
++			Name:         option.Name,
++			Addr:         addr,
++			Type:         C.Nexo,
++			ProviderName: option.ProviderName,
++			UDP:          option.UDP,
++			TFO:          option.TFO,
++			MPTCP:        option.MPTCP,
++			Interface:    option.Interface,
++			RoutingMark:  option.RoutingMark,
++			Prefer:       option.IPVersion,
++		}),
++		option:      &option,
++		hexPassword: trojan.Key(option.Password),
++	}
++	n.dialer = option.NewDialer(n.DialOptions())
++
++	var err error
++	n.echConfig, err = option.ECHOpts.Parse()
++	if err != nil {
++		return nil, err
++	}
++	n.shadowTLSConfig, err = option.ShadowTLSOpts.Parse()
++	if err != nil {
++		return nil, err
++	}
++	n.restlsConfig, err = option.RestlsOpts.Parse(option.SNI, option.ClientFingerprint)
++	if err != nil {
++		return nil, err
++	}
++	n.jlsConfig, err = option.JLSOpts.Parse()
++	if err != nil {
++		return nil, err
++	}
++	n.realityConfig, err = option.RealityOpts.Parse()
++	if err != nil {
++		return nil, err
++	}
++	securityModes := make([]string, 0, 4)
++	if n.shadowTLSConfig != nil {
++		securityModes = append(securityModes, "ShadowTLS")
++	}
++	if n.restlsConfig != nil {
++		securityModes = append(securityModes, "Restls")
++	}
++	if n.jlsConfig != nil {
++		securityModes = append(securityModes, "JLS")
++	}
++	if n.realityConfig != nil {
++		securityModes = append(securityModes, "REALITY")
++	}
++	if len(securityModes) > 1 {
++		return nil, errors.New("security modes are mutually exclusive: " + strings.Join(securityModes, ", "))
++	}
++
++	if option.SSOpts.Enabled {
++		if option.SSOpts.Password == "" {
++			return nil, errors.New("empty password")
++		}
++		if option.SSOpts.Method == "" {
++			option.SSOpts.Method = "AES-128-GCM"
++		}
++		ciph, err := core.PickCipher(option.SSOpts.Method, nil, option.SSOpts.Password)
++		if err != nil {
++			return nil, err
++		}
++		n.ssCipher = ciph
++	}
++
++	if option.Network == "grpc" {
++		dialFn := func(ctx context.Context, network, addr string) (net.Conn, error) {
++			c, err := n.dialer.DialContext(ctx, "tcp", n.addr)
++			if err != nil {
++				return nil, fmt.Errorf("%s connect error: %s", n.addr, err.Error())
++			}
++			return c, nil
++		}
++
++		tlsConfig := &vmess.TLSConfig{
++			Host:              option.SNI,
++			SkipCertVerify:    option.SkipCertVerify,
++			NameCertVerify:    option.NameCertVerify,
++			FingerPrint:       option.Fingerprint,
++			Certificate:       option.Certificate,
++			PrivateKey:        option.PrivateKey,
++			ClientFingerprint: option.ClientFingerprint,
++			NextProtos:        []string{"h2"},
++			ECH:               n.echConfig,
++			ShadowTLS:         n.shadowTLSConfig,
++			Restls:            n.restlsConfig,
++			JLS:               n.jlsConfig,
++			Reality:           n.realityConfig,
++		}
++
++		gunConfig := &gun.Config{
++			ServiceName:  option.GrpcOpts.GrpcServiceName,
++			UserAgent:    option.GrpcOpts.GrpcUserAgent,
++			Host:         option.SNI,
++			PingInterval: option.GrpcOpts.PingInterval,
++		}
++
++		n.gunClient = gun.NewClient(
++			func() *gun.Transport {
++				return gun.NewTransport(dialFn, tlsConfig, gunConfig)
++			},
++			option.GrpcOpts.MaxConnections,
++			option.GrpcOpts.MinStreams,
++			option.GrpcOpts.MaxStreams,
++		)
++	}
++
++	return n, nil
++}
+diff --git a/adapter/outbound/nexo_marker.go b/adapter/outbound/nexo_marker.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..de2851004d36c4da7d65b73423a852f0cbac4fde
+--- /dev/null
++++ b/adapter/outbound/nexo_marker.go
+@@ -0,0 +1,74 @@
++package outbound
++
++import (
++	"crypto/hmac"
++	"crypto/rand"
++	"crypto/sha256"
++	"encoding/hex"
++	"errors"
++	"hash"
++	"io"
++	"sync"
++	"sync/atomic"
++)
++
++const (
++	nexoMarkerKeyHex = "8a735b65c1cfd4e76fdb818748bc0a01a8838a56d22c809acf0c3f79dfcf12ae"
++	nexoMarkerPrefix = "nexo-ch-random-v1:"
++	nexoRandomSize   = 32
++	nexoNonceSize    = 16
++	nexoTagSize      = 16
++)
++
++type nexoMAC struct {
++	mac hash.Hash
++	buf [len(nexoMarkerPrefix) + nexoNonceSize]byte
++	sum [sha256.Size]byte
++}
++
++var nexoMACPool = sync.Pool{
++	New: func() any {
++		key, err := hex.DecodeString(nexoMarkerKeyHex)
++		if err != nil || len(key) != sha256.Size {
++			panic("invalid built-in Nexo marker key")
++		}
++		m := &nexoMAC{
++			mac: hmac.New(sha256.New, key),
++		}
++		copy(m.buf[:], nexoMarkerPrefix)
++		return m
++	},
++}
++
++// nexoTLSRandom intercepts the first 32-byte read from tls.Config.Rand (the
++// TLS ClientHello.Random) and writes:
++//
++//	p[0:16]  = 16-byte CSPRNG nonce
++//	p[16:32] = HMAC-SHA256(markerKey, "nexo-ch-random-v1:" || p[0:16])[0:16]
++//
++// All subsequent reads delegate directly to crypto/rand.Reader.
++type nexoTLSRandom struct {
++	used atomic.Bool
++}
++
++func (r *nexoTLSRandom) Read(p []byte) (int, error) {
++	if r.used.Load() || !r.used.CompareAndSwap(false, true) {
++		return rand.Reader.Read(p)
++	}
++	if len(p) != nexoRandomSize {
++		return 0, errors.New("unexpected TLS ClientHello random length")
++	}
++	if _, err := io.ReadFull(rand.Reader, p[:nexoNonceSize]); err != nil {
++		return 0, err
++	}
++
++	m := nexoMACPool.Get().(*nexoMAC)
++	m.mac.Reset()
++	copy(m.buf[len(nexoMarkerPrefix):], p[:nexoNonceSize])
++	_, _ = m.mac.Write(m.buf[:])
++	sum := m.mac.Sum(m.sum[:0])
++	copy(p[nexoNonceSize:], sum[:nexoTagSize])
++	nexoMACPool.Put(m)
++
++	return nexoRandomSize, nil
++}
+diff --git a/adapter/outbound/nexo_marker_test.go b/adapter/outbound/nexo_marker_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..46dbbbd3888534b97fb3e6b052fb09816a7144bd
+--- /dev/null
++++ b/adapter/outbound/nexo_marker_test.go
+@@ -0,0 +1,63 @@
++package outbound
++
++import (
++	"bytes"
++	"crypto/hmac"
++	"crypto/sha256"
++	"encoding/hex"
++	"testing"
++)
++
++func TestNexoTLSRandomFirstReadAndPassthrough(t *testing.T) {
++	r := &nexoTLSRandom{}
++
++	var chRandom [32]byte
++	n, err := r.Read(chRandom[:])
++	if err != nil {
++		t.Fatalf("first Read failed: %v", err)
++	}
++	if n != 32 {
++		t.Fatalf("expected 32 bytes, got %d", n)
++	}
++
++	key, err := hex.DecodeString(nexoMarkerKeyHex)
++	if err != nil {
++		t.Fatalf("decode key: %v", err)
++	}
++	mac := hmac.New(sha256.New, key)
++	mac.Write([]byte(nexoMarkerPrefix))
++	mac.Write(chRandom[:16])
++	expected := mac.Sum(nil)[:16]
++
++	if !bytes.Equal(chRandom[16:], expected) {
++		t.Fatalf("marker mismatch: got %x want %x", chRandom[16:], expected)
++	}
++
++	// Subsequent reads must fall through to crypto/rand (even for non-32-byte slices
++	// and without embedding the marker again).
++	var next [32]byte
++	n, err = r.Read(next[:])
++	if err != nil || n != 32 {
++		t.Fatalf("second Read failed: n=%d err=%v", n, err)
++	}
++	mac.Reset()
++	mac.Write([]byte(nexoMarkerPrefix))
++	mac.Write(next[:16])
++	if bytes.Equal(next[16:], mac.Sum(nil)[:16]) {
++		t.Fatalf("second Read unexpectedly embedded marker")
++	}
++
++	var small [12]byte
++	n, err = r.Read(small[:])
++	if err != nil || n != 12 {
++		t.Fatalf("subsequent non-32 Read failed: n=%d err=%v", n, err)
++	}
++}
++
++func TestNexoTLSRandomRejectsWrongFirstLength(t *testing.T) {
++	r := &nexoTLSRandom{}
++	buf := make([]byte, 16)
++	if _, err := r.Read(buf); err == nil {
++		t.Fatalf("expected error for non-32-byte first Read")
++	}
++}
+diff --git a/adapter/parser.go b/adapter/parser.go
+index 065bcc2749ef388734e0da784e9371d3d74a73fb..d14cbee81a230ffb9c05c434cb1b7cfb661ccea0 100644
+--- a/adapter/parser.go
++++ b/adapter/parser.go
+@@ -9,6 +9,7 @@ import (
+ )
+ 
+ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error) {
++	mapping = decryptProxyStringFields(mapping, "server", "sni")
+ 	decoder := structure.NewDecoder(structure.Option{TagName: "proxy", WeaklyTypedInput: true, KeyReplacer: structure.DefaultKeyReplacer})
+ 	proxyType, existType := mapping["type"].(string)
+ 	if !existType {
+@@ -33,6 +34,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&ssOption.Password)
+ 		proxy, err = outbound.NewShadowSocks(*ssOption)
+ 	case "ssr":
+ 		ssrOption := &outbound.ShadowSocksROption{BasicOption: basicOption}
+@@ -40,6 +42,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&ssrOption.Password)
+ 		proxy, err = outbound.NewShadowSocksR(*ssrOption)
+ 	case "socks5":
+ 		socksOption := &outbound.Socks5Option{BasicOption: basicOption}
+@@ -47,6 +50,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&socksOption.Password)
+ 		proxy, err = outbound.NewSocks5(*socksOption)
+ 	case "http":
+ 		httpOption := &outbound.HttpOption{BasicOption: basicOption}
+@@ -54,6 +58,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&httpOption.Password)
+ 		proxy, err = outbound.NewHttp(*httpOption)
+ 	case "vmess":
+ 		vmessOption := &outbound.VmessOption{BasicOption: basicOption}
+@@ -61,6 +66,8 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&vmessOption.UUID)
++		tryDecryptField(&vmessOption.ServerName)
+ 		proxy, err = outbound.NewVmess(*vmessOption)
+ 	case "vless":
+ 		vlessOption := &outbound.VlessOption{BasicOption: basicOption}
+@@ -68,6 +75,8 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&vlessOption.UUID)
++		tryDecryptField(&vlessOption.ServerName)
+ 		proxy, err = outbound.NewVless(*vlessOption)
+ 	case "snell":
+ 		snellOption := &outbound.SnellOption{BasicOption: basicOption}
+@@ -75,6 +84,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&snellOption.Psk)
+ 		proxy, err = outbound.NewSnell(*snellOption)
+ 	case "trojan":
+ 		trojanOption := &outbound.TrojanOption{BasicOption: basicOption}
+@@ -82,13 +92,26 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&trojanOption.Password)
++		tryDecryptField(&trojanOption.SSOpts.Password)
+ 		proxy, err = outbound.NewTrojan(*trojanOption)
++	case "nexo":
++		nexoOption := &outbound.NexoOption{BasicOption: basicOption}
++		err = decoder.Decode(mapping, nexoOption)
++		if err != nil {
++			break
++		}
++		tryDecryptField(&nexoOption.Password)
++		tryDecryptField(&nexoOption.SSOpts.Password)
++		proxy, err = outbound.NewNexo(*nexoOption)
+ 	case "hysteria":
+ 		hyOption := &outbound.HysteriaOption{BasicOption: basicOption}
+ 		err = decoder.Decode(mapping, hyOption)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&hyOption.AuthString)
++		tryDecryptField(&hyOption.Auth)
+ 		proxy, err = outbound.NewHysteria(*hyOption)
+ 	case "hysteria2":
+ 		hyOption := &outbound.Hysteria2Option{BasicOption: basicOption}
+@@ -96,6 +119,8 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&hyOption.Password)
++		tryDecryptField(&hyOption.ObfsPassword)
+ 		proxy, err = outbound.NewHysteria2(*hyOption)
+ 	case "wireguard":
+ 		wgOption := &outbound.WireGuardOption{BasicOption: basicOption}
+@@ -103,6 +128,12 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&wgOption.PrivateKey)
++		tryDecryptField(&wgOption.PreSharedKey)
++		for i := range wgOption.Peers {
++			tryDecryptField(&wgOption.Peers[i].Server)
++			tryDecryptField(&wgOption.Peers[i].PreSharedKey)
++		}
+ 		proxy, err = outbound.NewWireGuard(*wgOption)
+ 	case "tuic":
+ 		tuicOption := &outbound.TuicOption{BasicOption: basicOption}
+@@ -110,6 +141,9 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&tuicOption.UUID)
++		tryDecryptField(&tuicOption.Password)
++		tryDecryptField(&tuicOption.Token)
+ 		proxy, err = outbound.NewTuic(*tuicOption)
+ 	case "shadowquic":
+ 		shadowQuicOption := &outbound.ShadowQuicOption{BasicOption: basicOption}
+@@ -117,6 +151,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&shadowQuicOption.Password)
+ 		proxy, err = outbound.NewShadowQuic(*shadowQuicOption)
+ 	case "gost-relay":
+ 		relayOption := &outbound.GostRelayOption{BasicOption: basicOption}
+@@ -159,6 +194,8 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&sshOption.Password)
++		tryDecryptField(&sshOption.PrivateKeyPassphrase)
+ 		proxy, err = outbound.NewSsh(*sshOption)
+ 	case "mieru":
+ 		mieruOption := &outbound.MieruOption{BasicOption: basicOption}
+@@ -166,6 +203,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&mieruOption.Password)
+ 		proxy, err = outbound.NewMieru(*mieruOption)
+ 	case "anytls":
+ 		anytlsOption := &outbound.AnyTLSOption{BasicOption: basicOption}
+@@ -173,6 +211,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&anytlsOption.Password)
+ 		proxy, err = outbound.NewAnyTLS(*anytlsOption)
+ 	case "sudoku":
+ 		sudokuOption := &outbound.SudokuOption{BasicOption: basicOption}
+@@ -180,6 +219,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&sudokuOption.Key)
+ 		proxy, err = outbound.NewSudoku(*sudokuOption)
+ 	case "masque":
+ 		masqueOption := &outbound.MasqueOption{BasicOption: basicOption}
+@@ -187,6 +227,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&masqueOption.PrivateKey)
+ 		proxy, err = outbound.NewMasque(*masqueOption)
+ 	case "trusttunnel":
+ 		trustTunnelOption := &outbound.TrustTunnelOption{BasicOption: basicOption}
+@@ -194,6 +235,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		tryDecryptField(&trustTunnelOption.Password)
+ 		proxy, err = outbound.NewTrustTunnel(*trustTunnelOption)
+ 	case "openvpn":
+ 		openVPNOption := &outbound.OpenVPNOption{BasicOption: basicOption}
+diff --git a/constant/adapters.go b/constant/adapters.go
+index 06273866a7420532fa84bafbf431d784759ec4a4..5d8b4ffe7c5b18ee1f69b11c1067c99a5578491f 100644
+--- a/constant/adapters.go
++++ b/constant/adapters.go
+@@ -39,6 +39,7 @@ const (
+ 	Vmess
+ 	Vless
+ 	Trojan
++	Nexo
+ 	Hysteria
+ 	Hysteria2
+ 	WireGuard
+@@ -210,6 +211,8 @@ func (at AdapterType) String() string {
+ 		return "Vless"
+ 	case Trojan:
+ 		return "Trojan"
++	case Nexo:
++		return "Nexo"
+ 	case Hysteria:
+ 		return "Hysteria"
+ 	case Hysteria2:
+diff --git a/hub/executor/executor.go b/hub/executor/executor.go
+index 44626b3dd6e7ca1240dbe2969462aaa4b01056b4..1d21441dbca4e9744f9e7d1fed38a80dd94c9c35 100644
+--- a/hub/executor/executor.go
++++ b/hub/executor/executor.go
+@@ -77,6 +77,9 @@ func ParseWithPath(path string) (*config.Config, error) {
+ 
+ // ParseWithBytes config with buffer
+ func ParseWithBytes(buf []byte) (*config.Config, error) {
++	if decrypted, ok := adapter.TryDecryptBytes(buf); ok {
++		buf = decrypted
++	}
+ 	return config.Parse(buf)
+ }
+ 
+diff --git a/transport/vmess/tls.go b/transport/vmess/tls.go
+index 6bede7f1858d61a57e9dbdc85cd1dae727e6e1f9..9c7cf7bca363522c3ee4d84560fd24375d09be46 100644
+--- a/transport/vmess/tls.go
++++ b/transport/vmess/tls.go
+@@ -3,6 +3,7 @@ package vmess
+ import (
+ 	"context"
+ 	"errors"
++	"io"
+ 	"net"
+ 
+ 	"github.com/metacubex/mihomo/component/ca"
+@@ -17,6 +18,7 @@ import (
+ )
+ 
+ type TLSConfig struct {
++	Rand              io.Reader
+ 	Host              string
+ 	SkipCertVerify    bool
+ 	NameCertVerify    string
+@@ -37,6 +39,7 @@ type TLSConfig struct {
+ func (cfg *TLSConfig) ToStdConfig() (*tls.Config, error) {
+ 	return ca.GetTLSConfig(ca.Option{
+ 		TLSConfig: &tls.Config{
++			Rand:               cfg.Rand,
+ 			ServerName:         cfg.Host,
+ 			InsecureSkipVerify: cfg.SkipCertVerify,
+ 			NextProtos:         cfg.NextProtos,
