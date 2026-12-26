@@ -19,8 +19,8 @@ regular "$D/version"
 old=$(cat "$D/version")
 test "$old" = "$(cat "$P/current.version")" || stop "package state mismatch"
 check "$P/current.ipk" "$(cat "$P/current.sha")"
-if [ "${MT204_CHECK_ONLY:-0}" != 1 ] && [ "$old" != 2.0.5 ];then
- test "$(cat "$P/next.version")" = 2.0.5 || stop "use the managed module updater"
+if [ "${MT204_CHECK_ONLY:-0}" != 1 ] && [ "$old" != 2.0.6 ];then
+ test "$(cat "$P/next.version")" = 2.0.6 || stop "use the managed module updater"
  check "$P/next.ipk" "$(cat "$P/next.sha")"
 fi
 (cd "$D";sha256sum -c files.sha >/dev/null)

@@ -52,7 +52,7 @@
 <small id="ms-lang-note">只影响本浏览器的按钮说明，状态和确认提示保留中文。</small>
 <label>更新策略<select id="ms-mode"><option value="auto">局域网优先，失败回退 GitHub</option><option value="local">仅局域网</option><option value="github">仅 GitHub</option></select></label>
 <label>本地发布地址<input id="ms-url" type="url" placeholder="例：http://192.168.1.100/clash/MyClash/" maxlength="512"></label>
-<small data-en="Use the same MyClash root as your clients. The router2 feed is selected automatically. A blank field keeps the saved address. Saving does not download or install anything.">填写与手机、电脑相同的 MyClash 根地址，自动定位 router2 专用目录。留空保留原地址。保存后点击“检查并更新模块”，验签通过才安装。</small>
+<small data-en="Use the same MyClash root as your clients. The updates/openclash2/ feed is selected automatically. A blank field keeps the saved address. Saving does not download or install anything.">填写与手机、电脑相同的 MyClash 根地址，自动定位 updates/openclash2/ 专用目录。留空保留原地址。保存后点击“检查并更新模块”，验签通过才安装。</small>
 <button type="button" class="primary" id="ms-save">保存地址与策略</button>
 <button type="button" id="ms-reset">恢复初始设置</button>
 <small data-en="Reset restores the initial address and LAN-first policy. The signing key is kept.">恢复初始地址及局域网优先策略，保留验签公钥。</small>
@@ -242,7 +242,7 @@
    if(!/^https?:\/\/[\w.-]+(?::\d+)?[\/\w.-]*$/.test(url)||url.includes('..')||!el('url').validity.valid)
     throw Error('请填写 http:// 或 https:// 开头的发布目录，不含空格、参数或账号。');
    const [,host,path]=url.match(/^(https?:\/\/[^/]+)(.*)$/);
-   expected=host+path.replace(/\/+$/,'').replace(/\/updates\/openclash$/,'').replace(/\/updates\/clients$/,'').replace(/\/updates$/,'').replace(/\/router2$/,'')+'/router2/updates/openclash/';
+   expected=host+path.replace(/\/+$/,'').replace(/\/updates\/openclash2?$/,'').replace(/\/updates\/clients$/,'').replace(/\/updates$/,'').replace(/\/router2$/,'')+'/updates/openclash2/';
    if(expected.length>512)throw Error('补全后的更新地址过长。');
   }else if(mode==='local')throw Error('仅局域网模式需要填写本地地址。');
   await call('save',{url,mode});

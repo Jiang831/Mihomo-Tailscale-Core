@@ -15,11 +15,11 @@ local function save(url)
   return fn({formvalue=function(k)return data[k]end},{access=yes,mkdir=yes,rmdir=yes},{call=function()return 0 end}).ok
 end
 for _,root in ipairs({"http://nas/MyClash","https://router2","https://nas:8081/custom/a-b"}) do
- for _,suffix in ipairs({"","/","/updates","/updates/clients/","/updates/openclash/","/router2","/router2/updates/openclash/"}) do
-  assert(save(root..suffix) and writes.url==root.."/router2/updates/openclash/" and writes.mode=="local",root..suffix)
+ for _,suffix in ipairs({"","/","/updates","/updates/clients/","/updates/openclash/","/router2","/router2/updates/openclash/","/updates/openclash2/"}) do
+  assert(save(root..suffix) and writes.url==root.."/updates/openclash2/" and writes.mode=="local",root..suffix)
  end
 end
 for _,url in ipairs({"","file:///tmp","http://a/../b","http://u:p@nas","http://nas?a","http://nas/a b","http://nas/"..string.rep("a",495)}) do
  assert(not save(url) and not writes.url,url)
 end
-print("PASS root routing 21 cases, 7 invalid inputs")
+print("PASS root routing 24 cases, 7 invalid inputs")

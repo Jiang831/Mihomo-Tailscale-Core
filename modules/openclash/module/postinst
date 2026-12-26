@@ -41,6 +41,22 @@ if [ -d "$U" ];then
  put "$U/js" "$J" 644
 fi
 case "$("$D/mode.sh" info | cut -d' ' -f1)" in on|off) ;;*) exit 1;;esac
+# Migrate only the feed suffix. Preserve the authority, custom prefix,
+# verification key and policy. Reinstalling must leave migrated URLs intact.
+for f in "$M/source.url" "$M/source.default";do
+ test ! -L "$f"
+ [ -s "$f" ] || continue
+ base=$(cat "$f")
+ case "$base" in
+  */router2/updates/openclash/) root=${base%/router2/updates/openclash/};;
+  */updates/openclash/) root=${base%/updates/openclash/};;
+  *) continue;;
+ esac
+ tmp=$(mktemp "$M/.source.XXXXXX")
+ printf '%s' "$root/updates/openclash2/" >"$tmp"
+ chmod 600 "$tmp"
+ mv -f "$tmp" "$f"
+done
 /etc/init.d/mt-openclash enable
 /etc/init.d/mt-openclash restart
 if [ -d "$U" ];then

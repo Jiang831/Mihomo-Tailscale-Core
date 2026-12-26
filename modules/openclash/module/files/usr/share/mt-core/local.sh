@@ -13,7 +13,7 @@ case "$how" in
  verify) input=$T/inbox;;
  online|probe)
 base=$(cat "$M/source.url")
-echo "$base" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?/([A-Za-z0-9_.-]+/)*updates/openclash/$'
+echo "$base" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?/([A-Za-z0-9_.-]+/)*updates/openclash2/$'
 test "$(printf %s "$base" | wc -l)" -eq 0
  ;;
  *) exit 1;;

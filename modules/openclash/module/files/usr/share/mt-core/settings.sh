@@ -26,7 +26,7 @@ case "$1" in
  fi
  grep -Eq '^(auto|github|local)$' mode
  if [ -s url ];then
-  grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?/([A-Za-z0-9_.-]+/)*updates/openclash/$' url
+  grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?/([A-Za-z0-9_.-]+/)*updates/openclash2/$' url
   if [ ! -s "$M/source.default" ];then
    if [ -s "$M/source.url" ];then put "$M/source.url" "$M/source.default";else put url "$M/source.default";fi
   fi

@@ -31,9 +31,9 @@ local function process()
    local host,path=url:match("^(https?://[^/]+)(.*)$")
    url=path:gsub("/+$","")
    -- Accept the common root and previously saved feed URLs idempotently.
-   url=url:gsub("/updates/openclash$",""):gsub("/updates/clients$",""):gsub("/updates$","")
-   if not url:match("/router2$") then url=url.."/router2" end
-   url=host..url.."/updates/openclash/"
+   url=url:gsub("/updates/openclash2?$",""):gsub("/updates/clients$",""):gsub("/updates$","")
+   url=url:gsub("/router2$","")
+   url=host..url.."/updates/openclash2/"
    assert(#url<=512)
   else assert(mode=="github" or mode=="auto") end
   put("url",url);put("mode",mode);run("save");return {}
