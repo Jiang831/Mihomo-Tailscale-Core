@@ -33,7 +33,7 @@ local function process()
    -- Accept the common root and previously saved feed URLs idempotently.
    url=url:gsub("/updates/openclash2?$",""):gsub("/updates/clients$",""):gsub("/updates$","")
    url=url:gsub("/router2$","")
-   url=host..url.."/updates/openclash2/"
+   url=host..url.."/updates/openclash/"
    assert(#url<=512)
   else assert(mode=="github" or mode=="auto") end
   put("url",url);put("mode",mode);run("save");return {}

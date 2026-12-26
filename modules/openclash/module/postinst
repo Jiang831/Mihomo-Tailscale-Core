@@ -12,34 +12,7 @@ test ! -L "$U"
 test ! -e "$M/pair/pending"
 (cd "$M/providers";sha256sum -c files.sha >/dev/null;bash -n handler.sh;test -x adapter)
 (cd "$D";sha256sum -c files.sha >/dev/null)
-put(){
- tmp=$(mktemp "$2.XXXXXX")
- cp "$1" "$tmp";cmp "$1" "$tmp";chmod "$3" "$tmp";mv "$tmp" "$2"
-}
-restore(){
- trap - EXIT
- set +e
- for n in page status js;do
-  case "$n" in page) f=$L/update.htm;;status) f=$L/status.htm;;js) f=$J;;esac
-  if cmp -s "$U/$n" "$f";then put "$U/$n.old" "$f" 644;fi
- done
- if [ -f "$M/pair/current" ] && [ ! -e "$U/pair" ];then mv "$M/pair" "$U/pair";fi
- echo "Migration stopped. Retain upgrade204 and restore previous package." >&2
- exit 1
-}
-if [ -d "$U" ];then
- test ! -L "$U";test ! -e "$M/pair"
- (cd "$U";sha256sum -c migration.sha >/dev/null)
- sha256sum -c "$U/live.sha" >/dev/null
- cmp "$U/previous.ipk" "$M/packages/current.ipk"
- cmp "$U/known" "$D/known"
- cmp "$U/installed" "$D/installed"
- trap restore EXIT
- mv "$U/pair" "$M/pair"
- put "$U/page" "$L/update.htm" 644
- put "$U/status" "$L/status.htm" 644
- put "$U/js" "$J" 644
-fi
+test ! -e "$U"
 case "$("$D/mode.sh" info | cut -d' ' -f1)" in on|off) ;;*) exit 1;;esac
 # Migrate only the feed suffix. Preserve the authority, custom prefix,
 # verification key and policy. Reinstalling must leave migrated URLs intact.
@@ -49,18 +22,13 @@ for f in "$M/source.url" "$M/source.default";do
  base=$(cat "$f")
  case "$base" in
   */router2/updates/openclash/) root=${base%/router2/updates/openclash/};;
-  */updates/openclash/) root=${base%/updates/openclash/};;
+  */updates/openclash2/) root=${base%/updates/openclash2/};;
   *) continue;;
  esac
  tmp=$(mktemp "$M/.source.XXXXXX")
- printf '%s' "$root/updates/openclash2/" >"$tmp"
+ printf '%s' "$root/updates/openclash/" >"$tmp"
  chmod 600 "$tmp"
  mv -f "$tmp" "$f"
 done
 /etc/init.d/mt-openclash enable
 /etc/init.d/mt-openclash restart
-if [ -d "$U" ];then
- backup=$(mktemp -d "$M/migrated204.XXXXXX")
- mv "$U" "$backup/upgrade204"
- trap - EXIT
-fi

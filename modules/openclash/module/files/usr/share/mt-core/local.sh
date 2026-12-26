@@ -13,7 +13,7 @@ case "$how" in
  verify) input=$T/inbox;;
  online|probe)
 base=$(cat "$M/source.url")
-echo "$base" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?/([A-Za-z0-9_.-]+/)*updates/openclash2/$'
+echo "$base" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?/([A-Za-z0-9_.-]+/)*updates/openclash/$'
 test "$(printf %s "$base" | wc -l)" -eq 0
  ;;
  *) exit 1;;
@@ -34,7 +34,7 @@ fetch latest.json 16384 6 index
 fetch "$(hash index).sig" 512 5 sig
 openssl dgst -sha256 -verify "$M/publisher.pub" -signature sig index >/dev/null
 get(){ jsonfilter -i index -e "@.$1"; }
-test "$(get schema)" = 1
+test "$(get schema)" = 2
 stamp=$(get published)
 now=$(date +%s)
 test "$stamp" -ge "$((now-2592000))"

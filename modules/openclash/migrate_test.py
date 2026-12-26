@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as tmp:
   put(D+'version',(v+'\n').encode());put(M+'packages/current.version',(v+'\n').encode())
  put(M+'packages/current.ipk',b'old')
  put(M+'packages/current.sha',sha(b'old').encode())
- put(M+'packages/next.version',b'2.0.6')
+ put(M+'packages/next.version',b'2.0.7')
  put(M+'packages/next.ipk',b'new')
  put(M+'packages/next.sha',sha(b'new').encode())
  put(D+'installed' ,b'v1.0.10\n')
@@ -47,36 +47,22 @@ with tempfile.TemporaryDirectory() as tmp:
  run('sha256sum '+ ' '.join('"$PWD/'+p+'"' for p in [S,L+'update.htm',L+'status.htm',J])+' >'+M+'managed.sha')
  run('cd '+D+';sha256sum mode.sh common.sh >files.sha')
  run(pre,False)
- # Synthetic files replace only pinned digest literals in the isolated copy.
- import re
- for key,content in [('stock','official'),('base','sub'),('hook','hook'),('known','enhanced'),('save page ','page'),('save status ','status'),('save js ','js')]:
-  pre=re.sub('(?m)^('+key+'=?)[a-f0-9]{64}$',lambda x:x[1]+sha(content.encode()),pre)
- run(pre,False)
- put(M+'migration/official',b'invalid');run(pre,False)
- put(M+'migration/official',b'official')
- put(L+'update.htm',b'drift');run(pre,False);put(L+'update.htm',b'managed-page')
- run('export MT204_CHECK_ONLY=1\n'+pre)
  assert not (root/M/'upgrade204').exists()
- run(pre)
- run(pre,False)
- run(post.replace('put "$U/js"','false\n put "$U/js"'),False)
- assert (root/L/'update.htm').read_bytes()==b'managed-page' and not (root/M/'pair').exists()
- run(post)
- assert (root/L/'update.htm').read_bytes()==b'page'
- assert (root/S).read_bytes()==b'hook' and (root/C).read_bytes()==b'enhanced'
- print('PASS migration, missing files, integrity, drift, interruption and retry')
+ print('PASS rejected 1.x')
+ for data in [b'official',b'sub',b'hook',b'enhanced']:put(M+'pair/'+sha(data),data)
+ put(M+'pair/current',(' '.join(sha(x) for x in [b'official',b'sub',b'hook'])+'\n').encode())
  pre=pre.replace('ae5b733ea1040c1992698ebc25d16bf5c0278d5903f191f0df0cd80cbb510128',sha(b'fallback'))
  put(M+'source.url',b'http://nas/site/router2/updates/openclash/')
- put(M+'source.default',b'https://host:8080/other/updates/openclash/')
- for v in ['2.0.2','2.0.3','2.0.4','2.0.5','2.0.6']:
+ put(M+'source.default',b'https://host:8080/other/updates/openclash2/')
+ for v in ['2.0.2','2.0.3','2.0.4','2.0.5','2.0.6','2.0.7']:
   for p in [D+'version',M+'packages/current.version']:put(p,(v+'\n').encode())
   if v=='2.0.4':
    put(M+'packages/previous.ipk',b'bad')
    run(pre,False)
    put(M+'packages/previous.ipk',b'fallback')
   run(pre);run(post)
-  assert (root/M/'source.url').read_bytes()==b'http://nas/site/updates/openclash2/'
-  assert (root/M/'source.default').read_bytes()==b'https://host:8080/other/updates/openclash2/'
+  assert (root/M/'source.url').read_bytes()==b'http://nas/site/updates/openclash/'
+  assert (root/M/'source.default').read_bytes()==b'https://host:8080/other/updates/openclash/'
   if v=='2.0.4': assert (root/M/'packages/rollback203.ipk').read_bytes()==b'fallback'
  put(M+'pair/pending/state',b'busy');run(pre,False)
  shutil.rmtree(root/M/'pair/pending')

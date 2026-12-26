@@ -16,7 +16,7 @@ local function save(url)
 end
 for _,root in ipairs({"http://nas/MyClash","https://router2","https://nas:8081/custom/a-b"}) do
  for _,suffix in ipairs({"","/","/updates","/updates/clients/","/updates/openclash/","/router2","/router2/updates/openclash/","/updates/openclash2/"}) do
-  assert(save(root..suffix) and writes.url==root.."/updates/openclash2/" and writes.mode=="local",root..suffix)
+  assert(save(root..suffix) and writes.url==root.."/updates/openclash/" and writes.mode=="local",root..suffix)
  end
 end
 for _,url in ipairs({"","file:///tmp","http://a/../b","http://u:p@nas","http://nas?a","http://nas/a b","http://nas/"..string.rep("a",495)}) do
