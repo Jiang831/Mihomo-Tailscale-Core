@@ -75,3 +75,5 @@ Windows、Android、独立核心及旁路由增强管理模块各沿用自己的
 NAS 主线总清单只列 Windows、Android、独立核心、旁路由核心四件。客户端清单保持两件。GitHub 既有主线五件及其本地校验记录保持原样，冻结的 1.2.1 不进入 NAS。每次核对发布脚本和配置发布中心，检查三份清单签名、时效及全部附件 HTTP 摘要。切换路径须在实机验证升级、回退和恢复后，先压缩归档、解压核对，再按引用清理，复验并撤销临时授权。
 
 「发布增强组件」仅同步已验收的 2.x 增强管理模块和旁路由增强核心。官方 OpenClash 的升级由原生页面负责。不得在增强发布入口导入或替换官方 IPK。自 2.0.8 起，增强发布、在线源测试、离线导入只支持增强管理模块与增强核心。updates/openclash/latest.json 保持 schema 2，仅含 schema、tag、published、module、router。禁止重新签入 plugin 或在 NAS 存放官方 IPK。设备仍需安装 OpenClash 本体，由其原生界面更新。回退至 2.0.7 时旧界面可能显示官方插件入口，其本地下载已下线。请直接恢复模块备份或通过原地址更新模块。
+
+发布前必须在候选目录核对 upstream-lock.json 的 terminal_release.version 与总标签一致，management_module 与 manifest.json 中的 module、module2.json 及实际 IPK 的名称、版本、长度、摘要完全一致。检查四份补丁摘要和旧版发现文件冻结值，任何不一致均须在发布草稿转正前处理。
