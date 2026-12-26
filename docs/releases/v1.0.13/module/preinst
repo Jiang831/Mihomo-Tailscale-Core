@@ -1,0 +1,52 @@
+#!/bin/sh
+set -eu
+umask 077
+stop(){ echo "mt-openclash: $*" >&2; exit 1; }
+regular(){ test -f "$1" && test ! -L "$1" && test -s "$1" || stop "missing or unsafe $1"; }
+hash(){ regular "$1"; sha256sum "$1" | cut -d' ' -f1; }
+check(){ regular "$1"; test "$(hash "$1")" = "$2" || stop "checksum mismatch $1"; }
+test -z "${IPKG_INSTROOT:-}" || stop "live upgrade only"
+M=/etc/mt-openclash
+D=/usr/share/mt-core
+V=$M/pair
+P=$M/packages
+C=/etc/openclash/core/clash_meta
+S=/usr/share/openclash/openclash.sh
+L=/usr/lib/lua/luci/view/openclash
+J=/www/luci-static/resources/openclash/js/status.js
+for dir in "$M" "$D" "$P" "$M/providers" "$V" "$M/original" "$M/migration";do test ! -L "$dir" || stop "unsafe directory";done
+regular "$D/version"
+old=$(cat "$D/version")
+test "$old" = "$(cat "$P/current.version")" || stop "package state mismatch"
+check "$P/current.ipk" "$(cat "$P/current.sha")"
+if [ "${MT204_CHECK_ONLY:-0}" != 1 ] && [ "$old" != 2.0.8 ];then
+ test "$(cat "$P/next.version")" = 2.0.8 || stop "use the managed module updater"
+ check "$P/next.ipk" "$(cat "$P/next.sha")"
+fi
+(cd "$D";sha256sum -c files.sha >/dev/null)
+(cd "$M/providers";sha256sum -c files.sha >/dev/null; bash -n handler.sh;test -x adapter)
+test ! -e "$V/pending" && test ! -L "$V/pending" || stop "unfinished switch"
+test ! -e "$M/upgrade204" && test ! -L "$M/upgrade204" || stop "inspect prior migration"
+case "$old" in
+ 2.0.[0-9]|2.0.[1-9][0-9]*)
+  regular "$V/current"
+  read -r stock base hook <"$V/current"
+  for h in "$stock" "$base" "$hook" "$(cat "$D/known")";do
+   echo "$h" | grep -Eq '^[0-9a-f]{64}$'
+   check "$V/$h" "$h"
+  done
+  case "$("$D/mode.sh" info | cut -d' ' -f1)" in on|off) :;;*) stop "inconsistent pair";;esac
+  # The signed 2.0.4 installer rejects newer versions. Preserve the verified
+  # 2.0.3 rollback asset before the previous/current package rotation.
+  if [ "$old" = 2.0.4 ];then
+   check "$P/previous.ipk" ae5b733ea1040c1992698ebc25d16bf5c0278d5903f191f0df0cd80cbb510128
+   if [ "${MT204_CHECK_ONLY:-0}" != 1 ];then
+    tmp=$(mktemp "$P/.rollback.XXXXXX")
+    cp "$P/previous.ipk" "$tmp"
+    check "$tmp" ae5b733ea1040c1992698ebc25d16bf5c0278d5903f191f0df0cd80cbb510128
+    mv -f "$tmp" "$P/rollback203.ipk"
+   fi
+  fi
+  exit 0;;
+ *) stop "only initialized 2.x devices are supported";;
+esac

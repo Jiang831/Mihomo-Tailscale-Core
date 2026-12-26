@@ -1,0 +1,296 @@
+<section id="mt-enhanced">
+<style>
+#mt-enhanced{line-height:1.6;overflow-wrap:anywhere}
+#mt-enhanced .mt-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));gap:14px;margin:14px 0}
+#mt-enhanced .mt-card{min-width:0;border:1px solid #7792af70;border-radius:10px;padding:16px;background:#7392b410}
+#mt-enhanced .mt-title{display:block;font-size:16px;font-weight:650;padding-bottom:9px;margin-bottom:12px;border-bottom:1px solid #7792af50}
+#mt-enhanced .mt-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr));gap:12px;margin:10px 0}
+#mt-enhanced small{display:block;font-size:13px;line-height:1.55;margin:6px 0;opacity:.9}
+#mt-enhanced button{min-height:40px;white-space:normal}
+#mt-enhanced button:disabled{opacity:.5;cursor:not-allowed}
+#mt-enhanced .mt-line{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+#mt-enhanced .mt-line>span{flex:1 1 180px}
+#mt-enhanced output,#mt-note{display:block;padding:10px;margin:8px 0;border-left:3px solid #468ce7;background:#468ce712;white-space:pre-line}
+#mt-enhanced output[data-state=error]{border-color:#ed7258;background:#ed725814}
+#mt-enhanced output[data-state=ok]{border-color:#16a484;background:#16a48414}
+#mt-enhanced fieldset{margin:0;min-width:0;border:none;padding:0}
+#mt-src label{font-weight:500}
+#mt-src input,#mt-src select{min-height:38px}
+#mt-src details{margin-top:14px}
+#mt-enhanced button.footer-btn{display:flex;gap:6px;justify-content:center;align-items:center;height:auto;flex:1;box-sizing:border-box;width:100%;border:0;border-radius:5px;background:#3b82f6;color:white;font-size:13px;cursor:pointer;padding:0 12px}
+#mt-enhanced button#mt-restore{background:#0f897d}
+#mt-enhanced button:hover{filter:brightness(1.1)}
+#mt-src summary{cursor:pointer;font-weight:600}
+#mt-src label{display:block;margin:10px 0 4px}
+#mt-src input,#mt-src select,#mt-src textarea{box-sizing:border-box;width:100%;max-width:100%;margin:4px 0}
+#mt-src button{border:1px solid #6489a9;border-radius:5px;padding:7px 12px;margin:4px 4px 4px 0;cursor:pointer;background:transparent;color:inherit}
+#mt-src button.primary{background:#106aab;color:white}
+</style>
+<div class="mt-card">
+<div class="mt-line"><strong id="mt-mode" style="font-size:18px;flex:2 1 220px">正在核对两层文件…</strong>
+<span><button id="mt-toggle" type="button" class="footer-btn" disabled>增强总开关</button></span></div>
+<p id="mt-pair" aria-live="polite"></p>
+<small data-en="Switch both the core and subscription script. Disabling hides incompatible nodes temporarily. The original profile is kept. Expect a short interruption.">开启时备份并替换核心和订阅脚本。停用时还原官方核心和订阅脚本，临时隐藏 nexo 节点及组内引用。重新开启时恢复，原始配置不变。切换会短暂断网，配置不兼容时停止。官方更新后请核对来源再重新应用。</small></div>
+<div id="mt-note" role="status">正在读取状态…</div>
+<div class="mt-grid">
+<section class="mt-card"><strong class="mt-title">增强核心 · x86_64</strong>
+<div id="mt-saved">正在核验备份…</div><div class="mt-actions">
+<div id="mt-update-help"><button type="button" id="mt-update" class="footer-btn" disabled><svg width="14" height="14"><use href="#oc-icon-download"/></svg>检查并更新核心</button><small data-en="Check using the saved policy and install a new build immediately. Connections may drop briefly.">按已保存的策略检查。有新构建就直接安装，可能短暂断网。</small></div>
+<div id="mt-help"><button type="button" id="mt-restore" class="footer-btn" disabled><svg width="14" height="14"><use href="#oc-icon-history"/></svg>回退增强核心</button><small data-en="Restore the listed backup after confirmation. The current core becomes the only backup. Keep the profile.">确认后恢复上方备份。当前核心成为唯一备份，保留配置。</small></div>
+</div></section>
+<section class="mt-card"><strong class="mt-title" id="mt-health">增强管理模块</strong>
+<div id="mt-prev"></div><div class="mt-actions">
+<div id="mt-module-help"><button type="button" id="mt-module" class="footer-btn" disabled>检查并更新模块</button><small data-en="Install a newer manager immediately without updating the core or private adapter.">有新版就直接安装增强管理模块，不更新核心或私有适配器。</small></div>
+<div id="mt-tip"><button type="button" id="mt-undo" class="footer-btn" style="background:#0f897d" disabled>恢复模块备份</button><small data-en="Restore the compatible backup shown below. From 2.0.4, the rollback target is 2.0.3.">恢复页面列出的兼容备份。从 2.0.4 升级后，回退目标为 2.0.3。</small></div>
+<div id="mt-repair-help"><button type="button" id="mt-repair" class="footer-btn" disabled>检查完整性</button><small data-en="Check the core, subscription script and adapter without fetching subscriptions or switching cores.">核对核心、订阅脚本与适配器，不更新订阅或切换核心。</small></div>
+</div><small data-en="Files are checked every 90 seconds. Update OpenClash in its own interface, then check enhancement status.">每 90 秒检查文件。OpenClash 本体请在官方页面更新，更新后检查增强状态。</small></section>
+</div>
+<div id="mt-src"><fieldset disabled><div class="mt-grid">
+<section class="mt-card"><strong class="mt-title">语言与更新源</strong>
+<label>操作说明语言 · Instructions<select id="ms-language"><option value="zh">简体中文</option><option value="en">English</option></select></label>
+<small id="ms-lang-note">只影响本浏览器的按钮说明，状态和确认提示保留中文。</small>
+<label>更新策略<select id="ms-mode"><option value="auto">局域网优先，失败回退 GitHub</option><option value="local">仅局域网</option><option value="github">仅 GitHub</option></select></label>
+<label>本地发布地址<input id="ms-url" type="url" placeholder="例：http://192.168.1.100/clash/MyClash/" maxlength="512"></label>
+<small data-en="Use the same MyClash root as your clients. The updates/openclash/ feed is selected automatically. A blank field keeps the saved address. Saving does not download or install anything.">填写与手机、电脑相同的 MyClash 根地址，自动定位 updates/openclash/ 专用目录。留空保留原地址。保存后点击“检查并更新模块”，验签通过才安装。</small>
+<button type="button" class="primary" id="ms-save">保存地址与策略</button>
+<button type="button" id="ms-reset">恢复初始设置</button>
+<small data-en="Reset restores the initial address and LAN-first policy. The signing key is kept.">恢复初始地址及局域网优先策略，保留验签公钥。</small>
+<output id="ms-result" role="status">正在读取已保存的设置…</output>
+<small id="ms-last"></small>
+<label>目标组件<select id="ms-kind"><option value="router">增强核心 · x86_64</option><option value="module">增强管理模块</option></select></label>
+<button type="button" id="ms-test">测试已保存的本地源</button>
+<small data-en="Test the saved source by downloading and verifying the selected file without installation or GitHub fallback.">下载并校验所选附件，不安装，不回退 GitHub。</small><details><summary>验签公钥 · 单独管理</summary>
+<small id="ms-fp"></small>
+<label>新的 RSA 公钥（PEM）<textarea id="ms-key" rows="4" maxlength="4096" placeholder="-----BEGIN PUBLIC KEY-----"></textarea></label>
+<button type="button" id="ms-trust">核对指纹并更换公钥</button>
+<small data-en="Verify the fingerprint independently. Changing the address does not require a new key. Never paste a private key.">请从可信渠道取得公钥并核对指纹。更换服务器地址无需更换公钥。不要粘贴私钥。</small></details>
+</section>
+<section class="mt-card"><strong class="mt-title">离线导入</strong>
+<label>目标组件<select id="ms-offkind"><option value="router">增强核心 · x86_64</option><option value="module">增强管理模块</option></select></label><label>签名清单 latest.json<input type="file" id="ms-index" accept=".json"></label>
+<label>对应的清单签名 .sig<input type="file" id="ms-sig" accept=".sig"></label>
+<label>所选组件的 .ipk 或 .tar.gz<input type="file" id="ms-asset" accept=".ipk,.gz"></label>
+<small data-en="Choose all three files from one release. Manifests expire after 30 days. Private or unsigned builds are not accepted.">使用同一次发布的三个文件。清单有效期 30 天。自用包和未签名文件不能导入。</small>
+<button type="button" id="ms-check" class="primary">上传并核验</button>
+<button type="button" id="ms-apply" disabled>确认安装</button>
+<small data-en="Upload and verify first. Review the version and digest before confirming installation. Services may briefly stop.">先上传三份文件并核验签名，再核对版本和摘要。只有确认安装才会更换组件，服务可能短暂中断。</small>
+<output id="ms-offresult" role="status">等待选择文件</output>
+</section></div></fieldset></div></section>
+<style>
+#mt-confirm{position:fixed;inset:0;margin:auto;width:min(420px,calc(100vw - 32px));height:fit-content;max-height:calc(100vh - 36px);max-height:calc(100dvh - 36px);overflow:auto;box-sizing:border-box;padding:20px;border-radius:12px;border:1px solid #7792af70;background:#fff;color:#22364d;box-shadow:0 16px 54px #09193245;font:inherit;text-align:left}
+#mt-confirm::backdrop{background:#08192e80}
+#mt-confirm-title{font-size:17px;font-weight:650;line-height:1.5;padding-bottom:12px;border-bottom:1px solid #7792af50}
+#mt-confirm-body{font-size:14px;line-height:1.7;margin:16px 0 20px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto}
+#mt-confirm footer{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;padding:0;margin:0;background:none;border:none}
+#mt-confirm button{font:inherit;cursor:pointer;min-width:84px;min-height:40px;padding:7px 14px;border-radius:8px;border:1px solid #7792af80;color:inherit;background:#7392b410}
+#mt-confirm #mt-yes{background:#2466b3;border-color:#2466b3;color:white}
+#mt-confirm button:hover{filter:brightness(1.12)}
+#mt-confirm button:focus-visible{outline:2px solid #468ce7;outline-offset:3px}
+#mt-confirm.mt-dark{background:#202b39;color:#edf4ff}
+</style>
+<dialog id="mt-confirm" aria-labelledby="mt-confirm-title" aria-describedby="mt-confirm-body">
+<div id="mt-confirm-title"></div><div id="mt-confirm-body"></div>
+<footer><button type="button" id="mt-no" autofocus>取消</button><button type="button" id="mt-yes"></button></footer>
+</dialog>
+<script>
+(()=>{
+ let waiting=false;
+ function ask(title,message,action){
+  const get=id=>document.getElementById('mt-'+id),box=get('confirm');
+  if(waiting)return Promise.resolve(false);
+  if(!box.showModal)return Promise.resolve(window.confirm(title+'\n'+message));
+  const origin=document.activeElement,yes=get('yes'),no=get('no');
+  const rgb=getComputedStyle(get('enhanced')).color.match(/[0-9]+/g);
+  box.classList.toggle('mt-dark',!!rgb&&rgb[0]*.299+rgb[1]*.587+rgb[2]*.114>145);
+  get('confirm-title').textContent=title;
+  get('confirm-body').textContent=message;
+  yes.textContent=action;
+  return new Promise(resolve=>{
+   waiting=true;
+   let approved=false;
+   box.onclose=()=>{ if(box.open)return;
+    waiting=false;
+    box.onclose=yes.onclick=no.onclick=null;
+    if(origin?.isConnected)origin.focus({preventScroll:true});
+    resolve(approved);
+   };
+   yes.onclick=()=>{approved=true;box.close();box.onclose()};
+   no.onclick=()=>{box.close();box.onclose()};
+   try{box.showModal();no.focus()}catch(err){box.onclose()}
+  });
+ }
+
+
+(function(){
+ const by=id=>document.getElementById('mt-'+id),up=by('update'),back=by('restore'),note=by('note'),saved=by('saved'),help=by('help');
+ const toggle=by('toggle');
+ const mod=by('module'),undo=by('undo'),repair=by('repair');
+ const labels={paired:'两层切换已完成并核验。',incompatible:'目标核心配置检查失败，未切换。请检查策略组是否为空、配置是否变化或存在其他不兼容项。',maintenance:'正在维护增强模块…',modsame:'增强模块已是最新版本。',moddone:'模块已切换，请刷新。',modfail:'操作失败，请检查来源、签名、版本和接入状态。',repaired:'检查完成，请查看两层状态。',idle:'点击检查并更新后，有新构建将直接安装。',checking:'正在按更新源策略检查…',installing:'正在校验并安装增强核心…',restoring:'正在校验并恢复上一版核心…',switching:'正在切换并核验核心，断连保护已启动。',same:'已是最新构建，无需更新。',missing:'暂无适用的正式包或校验清单。',done:'增强核心已更新。',restored:'已恢复上一版核心。',rolledback:'切换失败，已自动回退。',failed:'检查或校验失败，未切换。请检查连接、空间及配置兼容性。',busy:'任务忙，请刷新查看。',expired:'备份已变化，请刷新。',manual:'无法确认回退结果，请从管理终端检查。',cleanup:'切换已完成，请检查旧备份清理结果。'};
+ let timer,item;
+ async function run(op,sha=''){
+  clearTimeout(timer);toggle.disabled=true;mod.disabled=undo.disabled=repair.disabled=up.disabled=back.disabled=true;item=null;
+  if(op!=='status')note.textContent=labels[op==='restore'?'restoring':op==='update'?'checking':'maintenance'];
+  try{
+   const res=await fetch('<%=url("admin","services","mt_openclash","action")%>',{method:'POST',credentials:'same-origin',cache:'no-store',body:new URLSearchParams({token:'<%=token%>',op,sha})});
+   if(!res.ok)throw Error();
+   const x=await res.json();
+   note.textContent=(x.mode==='on'&&x.installed&&x.installed!=='v0.0.0'?'当前 '+x.installed+' · ':'')+(labels[x.code]||labels.idle);
+   if(['maintenance','checking','installing','restoring','switching'].includes(x.code)){timer=setTimeout(()=>run('status'),2500);return}
+   const names={on:'增强',off:'官方',changed:'已变更'};
+   by('mode').textContent=({on:'增强已开启',off:'增强已停用',mixed:'两层状态不一致',changed:'检测到外部更新',pending:'切换待恢复'})[x.mode]||'还原文件待核验';
+   by('pair').textContent='核心 · '+(names[x.core]||'未知')+'　订阅 · '+(names[x.layer]||'未知')+'　'+(x.pin?'还原文件已校验':'请刷新或检查备份');
+   const nextMode=x.mode==='on'?'disable':x.mode==='off'?'enable':'reapply';
+   toggle.textContent=({disable:'停用并恢复官方',enable:'开启增强',reapply:'重新应用增强'})[nextMode];
+   toggle.style.background=x.mode==='on'?'#127969':'#2466b3';
+   toggle.disabled=!x.pin||x.mode==='pending'||x.code==='manual';
+   toggle.onclick=async()=>{if(!toggle.disabled&&await ask(toggle.textContent,(nextMode==='reapply'?'请确认变更来自官方更新。变更的文件将成为新的还原基准。当前核心指纹 '+x.pin.slice(0,12)+'。\n':'')+'切换时连接会短暂中断。',toggle.textContent)&&!toggle.disabled)run(nextMode,x.pin)};
+   by('health').textContent='增强模块 v'+(x.module||'—')+' · OpenClash '+(x.openclash||'未检测到')+' · '+(x.health==='ok'?'文件正常':x.health==='incompatible'?'结构变化或组件缺失，请检查':'等待核验');
+
+   mod.disabled=repair.disabled=false;undo.disabled=!x.previous;
+   by('prev').textContent=x.previous?'模块备份 v'+x.previous.version+' · '+x.previous.stamp+' · '+(x.previous.size/1024).toFixed(1)+' KiB':'暂无模块备份，首次升级后保留上一版。';
+   by('tip').title=x.previous?'恢复下方列出的兼容模块，保留核心和私有资料。':'没有可用模块备份，无法恢复。';
+   item=x.saved;
+   saved.textContent=item?'备份 · '+(item.tag==='local'?'本地构建':item.tag)+' · '+item.version+' · '+item.stamp+' · '+(item.size/1048576).toFixed(1)+' MiB':'暂无通过校验的可恢复核心';
+   help.title=item?'恢复下方备份，确认后仅切换核心，保留当前配置。当前可用核心将成为唯一备份。连接会短暂中断。备份 SHA-256 '+item.sha:'没有可用备份，或备份未通过完整性校验。首次成功更新后可恢复。';
+   up.disabled=x.mode!=='on'||x.code==='manual';back.disabled=up.disabled||!item;
+  }catch(e){note.textContent='读取失败，请刷新并确认任务状态，勿重复操作。'}
+ }
+ up.onclick=()=>{if(!up.disabled)run('update')};
+ back.onclick=async()=>{const target=item;if(!back.disabled&&target&&await ask('回退增强核心',saved.textContent+'\n连接会短暂中断，当前配置保持不变。','确认回退')&&item===target&&!back.disabled)run('restore',target.sha)};
+ mod.onclick=()=>{if(!mod.disabled)run('module')};
+ undo.onclick=async()=>{if(!undo.disabled&&await ask('恢复兼容的管理模块备份',by('prev').textContent+'\n仅恢复管理模块。OpenClash 本体请在官方页面更新。','确认恢复')&&!undo.disabled)run('undo')};
+ repair.onclick=()=>{if(!repair.disabled)run('repair')};
+ by('enhanced').addEventListener?.('mt-poll',()=>run('status'));
+ run('status');
+})();
+
+(()=>{
+ const root=document.getElementById('mt-src'),el=n=>document.getElementById('ms-'+n);
+ // 两张卡片共用后端上传锁，操作结果各自显示。
+ const form=root.querySelector('fieldset');
+ let output=el('result');
+ function note(s,state='busy'){output.dataset.state=state;output.textContent=s}
+ const labels={paired:'两层切换已完成并核验。',incompatible:'目标核心配置检查失败，未切换。请检查策略组是否为空、配置是否变化或存在其他不兼容项。',local:'局域网',github:'GitHub',offline:'离线导入',fallback:'本地源不可用，转 GitHub',unavailable:'本地源不可用',router:'增强核心',module:'管理模块',};
+ let pending=null,busy=false;
+ function cancel(){
+  if(pending){el('offresult').textContent='核验已失效，请重新上传并核验。';el('offresult').dataset.state='busy'}
+  pending=null;el('apply').disabled=true}
+ async function call(op,args={}){
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),['info','save','reset'].includes(op)?15000:180000);
+  try{
+  const r=await fetch('<%=url("admin","services","mt_openclash","action")%>',{method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,body:new URLSearchParams({token:'<%=token%>',op:'src_'+op,...args})});
+  if(!r.ok)throw Error('会话失效或请求失败，请刷新。');
+  const x=await r.json();
+  if(!x.ok&&op==='save'&&!x.busy)throw Error('保存失败，请检查发布目录格式和路由器写入权限。');
+  if(!x.ok)throw Error(x.busy?'操作忙，请稍后重试。':'操作未通过，请检查地址、公钥、签名、清单时效和组件版本。');
+  return x
+  }catch(e){
+   if(e.name==='AbortError')throw Error('请求超时，请刷新核对实际状态。');
+   if(e instanceof SyntaxError||e instanceof TypeError)throw Error('未收到有效响应，请检查连接并重新登录。');
+   throw e
+  }finally{clearTimeout(timer)}
+ }
+ let saved;
+ async function info(){
+  const x=await call('info');
+  el('url').value=x.url||'';el('mode').value=x.mode||'auto';
+  saved={url:el('url').value,mode:el('mode').value};
+  el('fp').textContent='当前公钥 SHA-256（DER） '+(x.fp||'未设置');
+  const [kind,source,time]=(x.last||'').split(' ');
+  el('last').textContent=time?'最近选源 · '+labels[kind]+' · '+labels[source]+' · '+new Date(Number(time)*1000).toLocaleString():'暂无选源记录'
+ }
+
+ async function perform(fn,n){
+  if(busy)return;
+  busy=true;form.disabled=true;
+  output=el(['check','apply'].includes(n)?'offresult':'result');
+  const previous=[output.textContent,output.dataset.state];
+  note(({save:'正在保存并回读…',reset:'正在恢复…',info:'正在读取设置…'})[n]||'正在处理…');
+  try{
+   if(await fn()===false)note(...previous);
+   else output.dataset.state='ok'
+  }catch(e){cancel();note(e.message,'error')}
+  finally{busy=false;form.disabled=false}
+ }
+ // 说明偏好仅保存在当前浏览器，不写入路由器。
+ const language=el('language');
+ const tips=[...document.querySelectorAll('#mt-enhanced [data-en]')];
+ function renderTips(){
+  const english=language.value==='en';
+  for(const tip of tips){
+   tip.dataset.zh ||= tip.textContent;
+   tip.textContent=english?tip.dataset.en:tip.dataset.zh
+  }
+  el('lang-note').textContent=english?'Button instructions only. Status and confirmation messages remain in Chinese.':'只影响本浏览器的按钮说明，状态和确认提示保留中文。'
+ }
+ try{if(localStorage.getItem('mt-help-language')==='en')language.value='en'}catch{}
+ renderTips();
+ language.onchange=()=>{renderTips();try{localStorage.setItem('mt-help-language',language.value)}catch{}};
+ form.onchange=e=>{if(e.target!==language)cancel()};
+ function dirty(){if(!busy){output=el('result');note('尚未保存。点击“保存地址与策略”后生效。')}}
+ el('url').oninput=el('mode').onchange=dirty;
+ function on(n,fn){el(n).onclick=()=>perform(fn,n)}
+ function describe(prefix){
+  note(prefix+' · '+el('mode').selectedOptions[0].textContent+'\n'+(saved.url||'未设置本地地址'))
+ }
+ on('save',async()=>{
+  const url=el('url').value.trim(),mode=el('mode').value;
+  let expected=saved?.url||'';
+  if(url){
+   if(!/^https?:\/\/[\w.-]+(?::\d+)?[\/\w.-]*$/.test(url)||url.includes('..')||!el('url').validity.valid)
+    throw Error('请填写 http:// 或 https:// 开头的发布目录，不含空格、参数或账号。');
+   const [,host,path]=url.match(/^(https?:\/\/[^/]+)(.*)$/);
+   expected=host+path.replace(/\/+$/,'').replace(/\/updates\/openclash2?$/,'').replace(/\/updates\/clients$/,'').replace(/\/updates$/,'').replace(/\/router2$/,'')+'/updates/openclash/';
+   if(expected.length>512)throw Error('补全后的更新地址过长。');
+  }else if(mode==='local')throw Error('仅局域网模式需要填写本地地址。');
+  await call('save',{url,mode});
+  try{await info()}catch(e){throw Error('已提交，回读失败，请刷新核对。'+e.message)}
+  if(saved.mode!==mode||saved.url!==expected)throw Error('回读内容与提交不一致，请核对当前显示的设置。');
+  describe('已保存并核对')
+ });
+ on('reset',async()=>{
+  if(!await ask('恢复更新源设置','恢复初始地址和本地优先策略？公钥不变。','确认恢复'))return false;
+  await call('reset');await info();describe('已恢复')
+ });
+ perform(async()=>{await info();describe('当前设置')},'info');
+ on('trust',async()=>{
+  const pem=el('key').value.trim();
+  if(pem.includes('PRIVATE')||!pem.startsWith('-----BEGIN PUBLIC KEY-----'))throw Error('只能提交 PEM 公钥。');
+  const {fp}=await call('key',{pem});
+  if(!await ask('更换签名公钥','请在发布机独立核对新公钥指纹。更换后旧签名将不再受信。\nSHA-256 '+fp,'信任新公钥'))return false;
+  await call('trust',{pem,fp});cancel();el('key').value='';await info();note('公钥已更新，地址不变。')
+ });
+ on('test',async()=>{
+  if(!saved||saved.url!==el('url').value.trim()||saved.mode!==el('mode').value)throw Error('请先保存地址与策略，再测试。');
+  if(!saved.url)throw Error('尚未设置本地地址。');
+  cancel();note('正在校验已保存的本地源…');const x=await call('test',{kind:el('kind').value});note('本地清单和附件均已核验，未安装。\n'+x.plan)});
+ on('check',async()=>{
+  cancel();
+  const kind=el('offkind').value,parts=['index','sig','asset'];
+  const files=parts.map(n=>el(n).files[0]);
+  const limits=[16384,512,{router:67108864,module:2097152}[kind]];
+  if(files.some((f,i)=>!f||!f.size||f.size>limits[i]))throw Error('请选择清单、签名和大小合规的附件。');
+  const {id}=await call('begin',{kind});
+  for(let i=0;i<3;i++){
+   const f=files[i];let offset=0;
+   while(offset<f.size){
+    const buf=new Uint8Array(await f.slice(offset,offset+24576).arrayBuffer());
+    const x=await call('chunk',{kind,id,part:parts[i],offset,data:btoa(String.fromCharCode(...buf))});
+    if(x.offset!==offset+buf.length)throw Error('上传偏移异常，请重新核验。');
+    offset=x.offset;note('正在上传 '+(i+1)+'/3 · '+Math.floor(100*offset/f.size)+'%')
+   }
+  }
+  const {plan}=await call('check',{kind,id});
+  pending={kind,id,plan};el('apply').disabled=false;
+  note(labels[kind]+' 已核验，尚未安装。\n版本、SHA-256 和字节数\n'+plan)
+ });
+ on('apply',async()=>{
+  if(!pending)return;
+  const warning={router:'核心切换会短暂中断连接。',module:'管理界面将重载。'};
+  if(!await ask('离线安装','确认安装'+labels[pending.kind]+'？'+warning[pending.kind]+'\n'+pending.plan,'确认安装'))return false;
+  await call('apply',pending);cancel();note('已提交，请查看上方处理结果。');document.getElementById('mt-enhanced').dispatchEvent(new Event('mt-poll'))
+ })
+})();
+
+})();
+</script>
