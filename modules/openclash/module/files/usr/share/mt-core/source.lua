@@ -48,7 +48,7 @@ local function process()
   put("confirm",fp);run("trust");return {}
  end
  local k=value("kind")
- assert(k=="module" or k=="plugin" or k=="router")
+ assert(k=="module" or k=="router")
  if op=="src_test" then run("test",k);return {plan=read(I.."/plan")} end
  if op=="src_begin" then
   local id=read("/proc/sys/kernel/random/uuid")
@@ -59,7 +59,7 @@ local function process()
  assert(k==read(I.."/kind") and value("id")==read(I.."/id"))
  if op=="src_chunk" then
   local n=value("part")
-  local limit=({index=16384,sig=512,asset=({module=2097152,plugin=33554432,router=67108864})[k]})[n]
+  local limit=({index=16384,sig=512,asset=({module=2097152,router=67108864})[k]})[n]
   assert(limit)
   local offset=tonumber(value("offset"))
   assert(read(I.."/checked")=="")

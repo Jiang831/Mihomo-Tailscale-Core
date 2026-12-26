@@ -26,29 +26,15 @@ case "$1" in
 info)
  rollback && echo "$version" && stat -c %s "$backup" && date -r "$backup" '+%Y-%m-%d %H:%M:%S'
  exit;;
-module|undo|repair|plugin)
+module|undo|repair)
  exec 9>"$T/lock";flock -n 9 || exit 1
  state maintenance
  setsid /bin/sh "$D/module.sh" worker "$1" </dev/null >"$T/module.log" 2>&1 &
  exit;;
-worker) ;;
+worker) case "$2" in module|undo|repair) ;; *) exit 1;; esac;;
 *) exit 1;;
 esac
 trap 'state modfail' EXIT
-if [ "$2" = installplugin ];then
- result=$(sh "$D/install-plugin.sh")
- if [ "$result" = same ];then state pluginsame;else
-  flock -u 9
-  "$D/repair.sh" manual
-  state plugindone
- fi
- trap - EXIT;exit
-fi
-if [ "$2" = plugin ];then
- state maintenance
- sh "$D/plugin.sh"
- state pluginready;trap - EXIT;exit
-fi
 if [ "$2" = repair ];then
  flock -u 9
  "$D/repair.sh" manual

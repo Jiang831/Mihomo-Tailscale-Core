@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as tmp:
   put(D+'version',(v+'\n').encode());put(M+'packages/current.version',(v+'\n').encode())
  put(M+'packages/current.ipk',b'old')
  put(M+'packages/current.sha',sha(b'old').encode())
- put(M+'packages/next.version',b'2.0.7')
+ put(M+'packages/next.version',b'2.0.8')
  put(M+'packages/next.ipk',b'new')
  put(M+'packages/next.sha',sha(b'new').encode())
  put(D+'installed' ,b'v1.0.10\n')
@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as tmp:
  pre=pre.replace('ae5b733ea1040c1992698ebc25d16bf5c0278d5903f191f0df0cd80cbb510128',sha(b'fallback'))
  put(M+'source.url',b'http://nas/site/router2/updates/openclash/')
  put(M+'source.default',b'https://host:8080/other/updates/openclash2/')
- for v in ['2.0.2','2.0.3','2.0.4','2.0.5','2.0.6','2.0.7']:
+ for v in ['2.0.2','2.0.3','2.0.4','2.0.5','2.0.6','2.0.7','2.0.8']:
   for p in [D+'version',M+'packages/current.version']:put(p,(v+'\n').encode())
   if v=='2.0.4':
    put(M+'packages/previous.ipk',b'bad')

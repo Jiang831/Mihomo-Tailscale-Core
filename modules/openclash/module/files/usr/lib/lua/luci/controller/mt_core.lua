@@ -24,9 +24,8 @@ function action_mt()
   local x=s and require("luci.jsonc").parse(s) or {code="idle"}
   local out={code=x.code,installed=(fs.readfile("/usr/share/mt-core/installed") or ""):match("v%d+%.%d+%.%d+")}
   out.module=(fs.readfile("/usr/share/mt-core/version") or ""):match("[%d.]+")
-  if x.code=="pluginready" then out.ready=(fs.readfile("/tmp/mt-core/plugin.verified") or ""):match("^([%w%.%-]+ %w+)") end
   out.health=(fs.readfile("/tmp/mt-core/health") or ""):match("%a+")
-  out.plugin=(fs.readfile("/usr/lib/opkg/info/luci-app-openclash.control") or ""):match("Version: ([%w%.%-]+)")
+  out.openclash=(fs.readfile("/usr/lib/opkg/info/luci-app-openclash.control") or ""):match("Version: ([%w%.%-]+)")
   local info=sys.exec("/usr/share/mt-core/module.sh info 2>/dev/null") or ""
   local mv,ms,mt=info:match("^([%d.]+)%s+(%d+)%s+([%d%-]+ [%d:]+)")
   if mv then out.previous={version=mv,size=tonumber(ms),stamp=mt} end
@@ -53,7 +52,7 @@ function action_mt()
   local sha=h.formvalue("sha")
   if type(sha)~="string" or #sha~=64 or not sha:match("^[0-9a-f]+$") then send({code="expired"});return end
   arg="restore "..sha
- elseif act=="plugin" or act=="module" or act=="undo" or act=="repair" then
+ elseif act=="module" or act=="undo" or act=="repair" then
   local rc=sys.call("/usr/share/mt-core/module.sh "..act.." </dev/null >/dev/null 2>&1")
   send(rc==0 and status() or {code="busy"});return
  elseif act~="update" then h.status(400,"Bad Request");return end

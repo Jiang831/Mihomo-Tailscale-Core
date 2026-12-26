@@ -52,7 +52,7 @@ case "$1" in
  fi
  ;;
  check|apply)
- case "$2" in module|plugin|router) ;; *) exit 1;;esac
+ case "$2" in module|router) ;; *) exit 1;;esac
  sh "$D/local.sh" "$2" verify
  if [ "$1" = check ];then sha256sum index sig asset kind >checked;exit;fi
  test -s checked
@@ -66,7 +66,6 @@ case "$1" in
  case "$2" in
  router) set -- "$D/run.sh" worker update offline;;
  module) set -- "$D/module.sh" worker module offline;;
- plugin) set -- "$D/module.sh" worker installplugin offline;;
  esac
  cd "$T"
  setsid /bin/sh "$@" </dev/null >"$T/offline.log" 2>&1 &

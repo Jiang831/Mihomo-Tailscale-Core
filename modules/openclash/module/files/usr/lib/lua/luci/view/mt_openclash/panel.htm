@@ -38,13 +38,12 @@
 <div id="mt-update-help"><button type="button" id="mt-update" class="footer-btn" disabled><svg width="14" height="14"><use href="#oc-icon-download"/></svg>检查并更新核心</button><small data-en="Check using the saved policy and install a new build immediately. Connections may drop briefly.">按已保存的策略检查。有新构建就直接安装，可能短暂断网。</small></div>
 <div id="mt-help"><button type="button" id="mt-restore" class="footer-btn" disabled><svg width="14" height="14"><use href="#oc-icon-history"/></svg>回退增强核心</button><small data-en="Restore the listed backup after confirmation. The current core becomes the only backup. Keep the profile.">确认后恢复上方备份。当前核心成为唯一备份，保留配置。</small></div>
 </div></section>
-<section class="mt-card"><strong class="mt-title" id="mt-health">增强模块与插件</strong>
+<section class="mt-card"><strong class="mt-title" id="mt-health">增强管理模块</strong>
 <div id="mt-prev"></div><div class="mt-actions">
-<div id="mt-module-help"><button type="button" id="mt-module" class="footer-btn" disabled>检查并更新模块</button><small data-en="Install a newer manager immediately without updating the core or private adapter.">有新版就直接安装通用管理模块，不更新核心或私有适配器。</small></div>
-<div id="mt-plugin-help"><button type="button" id="mt-plugin" class="footer-btn" disabled>获取官方插件</button><small data-en="Download and verify the official plugin in /tmp/mt-core/plugin.ipk without installing it.">仅下载并校验官方插件，暂存到 /tmp/mt-core/plugin.ipk，不安装。</small></div>
+<div id="mt-module-help"><button type="button" id="mt-module" class="footer-btn" disabled>检查并更新模块</button><small data-en="Install a newer manager immediately without updating the core or private adapter.">有新版就直接安装增强管理模块，不更新核心或私有适配器。</small></div>
 <div id="mt-tip"><button type="button" id="mt-undo" class="footer-btn" style="background:#0f897d" disabled>恢复模块备份</button><small data-en="Restore the compatible backup shown below. From 2.0.4, the rollback target is 2.0.3.">恢复页面列出的兼容备份。从 2.0.4 升级后，回退目标为 2.0.3。</small></div>
 <div id="mt-repair-help"><button type="button" id="mt-repair" class="footer-btn" disabled>检查完整性</button><small data-en="Check the core, subscription script and adapter without fetching subscriptions or switching cores.">核对核心、订阅脚本与适配器，不更新订阅或切换核心。</small></div>
-</div><small data-en="Files are checked every 90 seconds. Official updates are never overwritten automatically.">每 90 秒检查文件，保留官方更新提示，不自动覆盖。</small></section>
+</div><small data-en="Files are checked every 90 seconds. Update OpenClash in its own interface, then check enhancement status.">每 90 秒检查文件。OpenClash 本体请在官方页面更新，更新后检查增强状态。</small></section>
 </div>
 <div id="mt-src"><fieldset disabled><div class="mt-grid">
 <section class="mt-card"><strong class="mt-title">语言与更新源</strong>
@@ -58,7 +57,7 @@
 <small data-en="Reset restores the initial address and LAN-first policy. The signing key is kept.">恢复初始地址及局域网优先策略，保留验签公钥。</small>
 <output id="ms-result" role="status">正在读取已保存的设置…</output>
 <small id="ms-last"></small>
-<label>目标组件<select id="ms-kind"><option value="plugin">OpenClash 官方插件</option><option value="router">增强核心 · x86_64</option><option value="module">通用管理模块</option></select></label>
+<label>目标组件<select id="ms-kind"><option value="router">增强核心 · x86_64</option><option value="module">增强管理模块</option></select></label>
 <button type="button" id="ms-test">测试已保存的本地源</button>
 <small data-en="Test the saved source by downloading and verifying the selected file without installation or GitHub fallback.">下载并校验所选附件，不安装，不回退 GitHub。</small><details><summary>验签公钥 · 单独管理</summary>
 <small id="ms-fp"></small>
@@ -67,7 +66,7 @@
 <small data-en="Verify the fingerprint independently. Changing the address does not require a new key. Never paste a private key.">请从可信渠道取得公钥并核对指纹。更换服务器地址无需更换公钥。不要粘贴私钥。</small></details>
 </section>
 <section class="mt-card"><strong class="mt-title">离线导入</strong>
-<label>目标组件<select id="ms-offkind"><option value="plugin">OpenClash 官方插件</option><option value="router">增强核心 · x86_64</option><option value="module">通用管理模块</option></select></label><label>签名清单 latest.json<input type="file" id="ms-index" accept=".json"></label>
+<label>目标组件<select id="ms-offkind"><option value="router">增强核心 · x86_64</option><option value="module">增强管理模块</option></select></label><label>签名清单 latest.json<input type="file" id="ms-index" accept=".json"></label>
 <label>对应的清单签名 .sig<input type="file" id="ms-sig" accept=".sig"></label>
 <label>所选组件的 .ipk 或 .tar.gz<input type="file" id="ms-asset" accept=".ipk,.gz"></label>
 <small data-en="Choose all three files from one release. Manifests expire after 30 days. Private or unsigned builds are not accepted.">使用同一次发布的三个文件。清单有效期 30 天。自用包和未签名文件不能导入。</small>
@@ -124,17 +123,17 @@
 (function(){
  const by=id=>document.getElementById('mt-'+id),up=by('update'),back=by('restore'),note=by('note'),saved=by('saved'),help=by('help');
  const toggle=by('toggle');
- const plugin=by('plugin'),mod=by('module'),undo=by('undo'),repair=by('repair');
- const labels={paired:'两层切换已完成并核验。',incompatible:'目标核心配置检查失败，未切换。请检查策略组是否为空、配置是否变化或存在其他不兼容项。',pluginsame:'插件版本相同，已跳过。',plugindone:'插件已安装并检查接入。请刷新。',maintenance:'正在维护通用模块…',modsame:'增强模块已是最新版本。',moddone:'模块已切换，请刷新。',modfail:'操作失败，请检查来源、签名、版本和接入状态。',repaired:'检查完成，请查看两层状态。',idle:'点击检查并更新后，有新构建将直接安装。',pluginready:'插件已核验并暂存，未安装。',checking:'正在按更新源策略检查…',installing:'正在校验并安装增强核心…',restoring:'正在校验并恢复上一版核心…',switching:'正在切换并核验核心，断连保护已启动。',same:'已是最新构建，无需更新。',missing:'暂无适用的正式包或校验清单。',done:'增强核心已更新。',restored:'已恢复上一版核心。',rolledback:'切换失败，已自动回退。',failed:'检查或校验失败，未切换。请检查连接、空间及配置兼容性。',busy:'任务忙，请刷新查看。',expired:'备份已变化，请刷新。',manual:'无法确认回退结果，请从管理终端检查。',cleanup:'切换已完成，请检查旧备份清理结果。'};
+ const mod=by('module'),undo=by('undo'),repair=by('repair');
+ const labels={paired:'两层切换已完成并核验。',incompatible:'目标核心配置检查失败，未切换。请检查策略组是否为空、配置是否变化或存在其他不兼容项。',maintenance:'正在维护增强模块…',modsame:'增强模块已是最新版本。',moddone:'模块已切换，请刷新。',modfail:'操作失败，请检查来源、签名、版本和接入状态。',repaired:'检查完成，请查看两层状态。',idle:'点击检查并更新后，有新构建将直接安装。',checking:'正在按更新源策略检查…',installing:'正在校验并安装增强核心…',restoring:'正在校验并恢复上一版核心…',switching:'正在切换并核验核心，断连保护已启动。',same:'已是最新构建，无需更新。',missing:'暂无适用的正式包或校验清单。',done:'增强核心已更新。',restored:'已恢复上一版核心。',rolledback:'切换失败，已自动回退。',failed:'检查或校验失败，未切换。请检查连接、空间及配置兼容性。',busy:'任务忙，请刷新查看。',expired:'备份已变化，请刷新。',manual:'无法确认回退结果，请从管理终端检查。',cleanup:'切换已完成，请检查旧备份清理结果。'};
  let timer,item;
  async function run(op,sha=''){
-  clearTimeout(timer);toggle.disabled=true;plugin.disabled=mod.disabled=undo.disabled=repair.disabled=up.disabled=back.disabled=true;item=null;
+  clearTimeout(timer);toggle.disabled=true;mod.disabled=undo.disabled=repair.disabled=up.disabled=back.disabled=true;item=null;
   if(op!=='status')note.textContent=labels[op==='restore'?'restoring':op==='update'?'checking':'maintenance'];
   try{
    const res=await fetch('<%=url("admin","services","mt_openclash","action")%>',{method:'POST',credentials:'same-origin',cache:'no-store',body:new URLSearchParams({token:'<%=token%>',op,sha})});
    if(!res.ok)throw Error();
    const x=await res.json();
-   note.textContent=(x.mode==='on'&&x.installed&&x.installed!=='v0.0.0'?'当前 '+x.installed+' · ':'')+(labels[x.code]||labels.idle)+(x.ready?' '+x.ready:'');
+   note.textContent=(x.mode==='on'&&x.installed&&x.installed!=='v0.0.0'?'当前 '+x.installed+' · ':'')+(labels[x.code]||labels.idle);
    if(['maintenance','checking','installing','restoring','switching'].includes(x.code)){timer=setTimeout(()=>run('status'),2500);return}
    const names={on:'增强',off:'官方',changed:'已变更'};
    by('mode').textContent=({on:'增强已开启',off:'增强已停用',mixed:'两层状态不一致',changed:'检测到外部更新',pending:'切换待恢复'})[x.mode]||'还原文件待核验';
@@ -144,9 +143,9 @@
    toggle.style.background=x.mode==='on'?'#127969':'#2466b3';
    toggle.disabled=!x.pin||x.mode==='pending'||x.code==='manual';
    toggle.onclick=async()=>{if(!toggle.disabled&&await ask(toggle.textContent,(nextMode==='reapply'?'请确认变更来自官方更新。变更的文件将成为新的还原基准。当前核心指纹 '+x.pin.slice(0,12)+'。\n':'')+'切换时连接会短暂中断。',toggle.textContent)&&!toggle.disabled)run(nextMode,x.pin)};
-   by('health').textContent='增强模块 v'+(x.module||'—')+' · OpenClash '+(x.plugin||'未检测到')+' · '+(x.health==='ok'?'文件正常':x.health==='incompatible'?'结构变化或组件缺失，请检查':'等待核验');
+   by('health').textContent='增强模块 v'+(x.module||'—')+' · OpenClash '+(x.openclash||'未检测到')+' · '+(x.health==='ok'?'文件正常':x.health==='incompatible'?'结构变化或组件缺失，请检查':'等待核验');
 
-   plugin.disabled=mod.disabled=repair.disabled=false;undo.disabled=!x.previous;
+   mod.disabled=repair.disabled=false;undo.disabled=!x.previous;
    by('prev').textContent=x.previous?'模块备份 v'+x.previous.version+' · '+x.previous.stamp+' · '+(x.previous.size/1024).toFixed(1)+' KiB':'暂无模块备份，首次升级后保留上一版。';
    by('tip').title=x.previous?'恢复下方列出的兼容模块，保留核心和私有资料。':'没有可用模块备份，无法恢复。';
    item=x.saved;
@@ -157,9 +156,8 @@
  }
  up.onclick=()=>{if(!up.disabled)run('update')};
  back.onclick=async()=>{const target=item;if(!back.disabled&&target&&await ask('回退增强核心',saved.textContent+'\n连接会短暂中断，当前配置保持不变。','确认回退')&&item===target&&!back.disabled)run('restore',target.sha)};
- plugin.onclick=()=>{if(!plugin.disabled)run('plugin')};
  mod.onclick=()=>{if(!mod.disabled)run('module')};
- undo.onclick=async()=>{if(!undo.disabled&&await ask('恢复兼容的管理模块备份',by('prev').textContent+'\n回退至 1.x 会重新修改官方页面并启用自动接入。','确认恢复')&&!undo.disabled)run('undo')};
+ undo.onclick=async()=>{if(!undo.disabled&&await ask('恢复兼容的管理模块备份',by('prev').textContent+'\n仅恢复管理模块。OpenClash 本体请在官方页面更新。','确认恢复')&&!undo.disabled)run('undo')};
  repair.onclick=()=>{if(!repair.disabled)run('repair')};
  by('enhanced').addEventListener?.('mt-poll',()=>run('status'));
  run('status');
@@ -171,7 +169,7 @@
  const form=root.querySelector('fieldset');
  let output=el('result');
  function note(s,state='busy'){output.dataset.state=state;output.textContent=s}
- const labels={paired:'两层切换已完成并核验。',incompatible:'目标核心配置检查失败，未切换。请检查策略组是否为空、配置是否变化或存在其他不兼容项。',local:'局域网',github:'GitHub',offline:'离线导入',fallback:'本地源不可用，转 GitHub',unavailable:'本地源不可用',router:'增强核心',module:'管理模块',plugin:'官方插件'};
+ const labels={paired:'两层切换已完成并核验。',incompatible:'目标核心配置检查失败，未切换。请检查策略组是否为空、配置是否变化或存在其他不兼容项。',local:'局域网',github:'GitHub',offline:'离线导入',fallback:'本地源不可用，转 GitHub',unavailable:'本地源不可用',router:'增强核心',module:'管理模块',};
  let pending=null,busy=false;
  function cancel(){
   if(pending){el('offresult').textContent='核验已失效，请重新上传并核验。';el('offresult').dataset.state='busy'}
@@ -270,7 +268,7 @@
   cancel();
   const kind=el('offkind').value,parts=['index','sig','asset'];
   const files=parts.map(n=>el(n).files[0]);
-  const limits=[16384,512,{plugin:33554432,router:67108864,module:2097152}[kind]];
+  const limits=[16384,512,{router:67108864,module:2097152}[kind]];
   if(files.some((f,i)=>!f||!f.size||f.size>limits[i]))throw Error('请选择清单、签名和大小合规的附件。');
   const {id}=await call('begin',{kind});
   for(let i=0;i<3;i++){
@@ -288,7 +286,7 @@
  });
  on('apply',async()=>{
   if(!pending)return;
-  const warning={plugin:'官方安装脚本可能重启服务，并迁移配置。',router:'核心切换会短暂中断连接。',module:'管理界面将重载。'};
+  const warning={router:'核心切换会短暂中断连接。',module:'管理界面将重载。'};
   if(!await ask('离线安装','确认安装'+labels[pending.kind]+'？'+warning[pending.kind]+'\n'+pending.plan,'确认安装'))return false;
   await call('apply',pending);cancel();note('已提交，请查看上方处理结果。');document.getElementById('mt-enhanced').dispatchEvent(new Event('mt-poll'))
  })

@@ -21,20 +21,7 @@ local function asset(release)
  end
  return found
 end
-if mode=="plugin" then
- assert(x.draft==false and x.prerelease==false and x.tag_name:match("^v?%d+%.%d+%.%d+$"))
- local found
- for _,a in ipairs(x.assets) do
-  local v=a.name:match("^luci%-app%-openclash_(%d+%.%d+%.%d+)_all%.ipk$") or a.name:match("^luci%-app%-openclash_(%d+%.%d+%.%d+%-r?%d+)_all%.ipk$")
-  if v then
-   assert(not found and a.state=="uploaded" and a.size>0 and a.size<33554432)
-   local digest=assert(a.digest:match("^sha256:([a-f0-9]+)$"))
-   assert(#digest==64)
-   found=table.concat({x.tag_name,v,digest,tostring(a.size)}," ")
-  end
- end
- print(assert(found))
-elseif mode=="tag" then
+if mode=="tag" then
  print(asset(x) and x.tag_name or "missing")
 elseif mode=="plan" then
  local release=read("release")

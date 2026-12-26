@@ -6,7 +6,7 @@ M=/etc/mt-openclash
 D=/usr/share/mt-core
 T=/tmp/mt-core
 kind=$1
-case "$kind" in router|module|plugin) ;; *) exit 1;; esac
+case "$kind" in router|module) ;; *) exit 1;; esac
 how=${2:-online}
 case "$how" in
  offline) input=$T/offline;;
@@ -61,15 +61,6 @@ case "$kind" in
   test "$name" = "luci-app-mt-openclash_${version}_all.ipk"
   newer "$(cat "$D/version")" "$version"
   test "$size" -le 2097152
-  ;;
- plugin)
-  echo "$version"|grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-r?[0-9]+)?$'
-  test "$name" = "luci-app-openclash_${version}_all.ipk"
-  test "$size" -lt 33554432
-  if [ -s /usr/lib/opkg/info/luci-app-openclash.control ];then
-   cur=$(sed -n 's/^Version: //p' /usr/lib/opkg/info/luci-app-openclash.control)
-   opkg compare-versions "$version" '>=' "$cur"
-  fi
   ;;
 esac
 fetch "$sha/$name" "$size" 120 asset

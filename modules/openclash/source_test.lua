@@ -23,3 +23,11 @@ for _,url in ipairs({"","file:///tmp","http://a/../b","http://u:p@nas","http://n
  assert(not save(url) and not writes.url,url)
 end
 print("PASS root routing 24 cases, 7 invalid inputs")
+
+for _,op in ipairs({"src_test","src_begin","src_check","src_apply"}) do
+ local data={op=op,kind="plugin"}
+ local launched=false
+ local r=fn({formvalue=function(k)return data[k]end},{access=yes,mkdir=yes,rmdir=yes},{call=function(cmd)if cmd:find("settings.sh",1,true) then launched=true end return 0 end})
+ assert(not r.ok and not launched)
+end
+print("PASS retired target rejected")
