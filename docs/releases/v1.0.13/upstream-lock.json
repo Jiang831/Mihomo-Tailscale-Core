@@ -43,13 +43,13 @@
     "patch_sha256": "323198a1f08f276875b6dc5b7a32312484743428a34648bbd903cce1f2d7edbc"
   },
   "management_module": {
-    "name": "luci-app-mt-openclash_1.2.1_all.ipk",
-    "version": "1.2.1",
-    "sha256": "5dc0e57e3b576e7f5c2d5556e5d6ecd9d41f988830a74ef0e99eae871256a406",
-    "size": 20119
+    "name": "luci-app-mt-openclash_2.0.8_all.ipk",
+    "version": "2.0.8",
+    "sha256": "c6e6c06de2b91ac6b24d71e49b1c18706a56ef3eb3ace87cbe4d5daf5bfdb083",
+    "size": 26521
   },
   "terminal_release": {
-    "version": "v1.0.12",
+    "version": "v1.0.13",
     "windows": "1.0.9",
     "android": "2.11.42",
     "patches": {
