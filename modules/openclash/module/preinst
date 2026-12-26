@@ -19,8 +19,8 @@ regular "$D/version"
 old=$(cat "$D/version")
 test "$old" = "$(cat "$P/current.version")" || stop "package state mismatch"
 check "$P/current.ipk" "$(cat "$P/current.sha")"
-if [ "${MT204_CHECK_ONLY:-0}" != 1 ] && [ "$old" != 2.0.4 ];then
- test "$(cat "$P/next.version")" = 2.0.4 || stop "use the managed module updater"
+if [ "${MT204_CHECK_ONLY:-0}" != 1 ] && [ "$old" != 2.0.5 ];then
+ test "$(cat "$P/next.version")" = 2.0.5 || stop "use the managed module updater"
  check "$P/next.ipk" "$(cat "$P/next.sha")"
 fi
 (cd "$D";sha256sum -c files.sha >/dev/null)
@@ -28,14 +28,26 @@ fi
 test ! -e "$V/pending" && test ! -L "$V/pending" || stop "unfinished switch"
 test ! -e "$M/upgrade204" && test ! -L "$M/upgrade204" || stop "inspect prior migration"
 case "$old" in
- 2.0.[0-4])
+ 2.0.[0-9]|2.0.[1-9][0-9]*)
   regular "$V/current"
   read -r stock base hook <"$V/current"
   for h in "$stock" "$base" "$hook" "$(cat "$D/known")";do
    echo "$h" | grep -Eq '^[0-9a-f]{64}$'
    check "$V/$h" "$h"
   done
-  case "$("$D/mode.sh" info | cut -d' ' -f1)" in on|off) exit 0;;*) stop "inconsistent pair";;esac;;
+  case "$("$D/mode.sh" info | cut -d' ' -f1)" in on|off) :;;*) stop "inconsistent pair";;esac
+  # The signed 2.0.4 installer rejects newer versions. Preserve the verified
+  # 2.0.3 rollback asset before the previous/current package rotation.
+  if [ "$old" = 2.0.4 ];then
+   check "$P/previous.ipk" ae5b733ea1040c1992698ebc25d16bf5c0278d5903f191f0df0cd80cbb510128
+   if [ "${MT204_CHECK_ONLY:-0}" != 1 ];then
+    tmp=$(mktemp "$P/.rollback.XXXXXX")
+    cp "$P/previous.ipk" "$tmp"
+    check "$tmp" ae5b733ea1040c1992698ebc25d16bf5c0278d5903f191f0df0cd80cbb510128
+    mv -f "$tmp" "$P/rollback203.ipk"
+   fi
+  fi
+  exit 0;;
  1.0.0|1.1.0|1.2.0|1.2.1) ;;
  *) stop "unsupported source version";;
 esac

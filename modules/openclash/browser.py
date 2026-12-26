@@ -10,8 +10,8 @@ window.onerror=m=>parent.document.title='ERROR '+m;
 window.confirm=()=>{throw Error('native')};
 window.fetch=async(_,o)=>{
  const b=Object.fromEntries(o.body),op=b.op;ops.push(op);
- if(op==='src_save'&&!fault)state={mode:b.mode,url:b.url.replace(/\\/+$/,'')+'/updates/openclash/'};
- return {ok:fault!=='403',json:async()=>op==='status'?{mode:'on',health:'ok',code:'idle',pin:'abc',module:'2.0.4',previous:{version:'2.0.3',size:1024},saved:{tag:'local',version:'1',size:1024,sha:'abc'},plugin:'0.48.002',layer:'on',core:'on'}:{...state,ok:true,plan:'test',fp:'a'.repeat(256),id:'1',offset:1}}
+ if(op==='src_save'&&!fault)state={mode:b.mode,url:'http://nas/MyClash/router2/updates/openclash/'};
+ return {ok:fault!=='403',json:async()=>op==='status'?{mode:'on',health:'ok',code:'idle',pin:'abc',module:'2.0.5',previous:{version:'2.0.3',size:1024},saved:{tag:'local',version:'1',size:1024,sha:'abc'},plugin:'0.48.002',layer:'on',core:'on'}:{...state,ok:true,plan:'test',fp:'a'.repeat(256),id:'1',offset:1}}
 };
 </script>"""
 post="""<script>
@@ -42,7 +42,11 @@ window.onload=async()=>{
  a(document.body.scrollWidth<=document.body.clientWidth,'overflow '+document.body.scrollWidth);
  e('url').value='http://nas/MyClash/';e('mode').value='local';
  const saving=e('save').onclick();a(msg().includes('正在保存'),'busy');await saving;
- a(msg().includes('已保存并核对')&&e('url').value.endsWith('/updates/openclash/'),'readback');
+ a(msg().includes('已保存并核对')&&e('url').value.endsWith('/router2/updates/openclash/'),'readback');
+ for(const path of ['','/router2/','/updates/openclash/','/router2/updates/openclash/','/updates/clients/']){
+  e('url').value='http://nas/MyClash'+path;await e('save').onclick();
+  a(msg().includes('已保存并核对')&&e('url').value==='http://nas/MyClash/router2/updates/openclash/','path '+path)
+ }
  await e('test').onclick();a(msg().includes('未安装'),'test');
  fault='403';await e('save').onclick();a(msg().includes('会话'),'403');
  fault='changed';e('mode').value='github';await e('save').onclick();a(msg().includes('不一致'),'mismatch');

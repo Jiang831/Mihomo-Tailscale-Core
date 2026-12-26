@@ -28,9 +28,13 @@ local function process()
   assert(#url<=512 and not url:find("[%s%c]") and not url:find("..",1,true))
   if url~="" then
    assert(url:match("^https?://[%w%.%-]+:?%d*[/%.%w_%-]*$"))
-   url=url:gsub("/+$","")
-   if not url:match("/updates/openclash$") then url=url.."/updates/openclash" end
-   url=url.."/"
+   local host,path=url:match("^(https?://[^/]+)(.*)$")
+   url=path:gsub("/+$","")
+   -- Accept the common root and previously saved feed URLs idempotently.
+   url=url:gsub("/updates/openclash$",""):gsub("/updates/clients$",""):gsub("/updates$","")
+   if not url:match("/router2$") then url=url.."/router2" end
+   url=host..url.."/updates/openclash/"
+   assert(#url<=512)
   else assert(mode=="github" or mode=="auto") end
   put("url",url);put("mode",mode);run("save");return {}
  end

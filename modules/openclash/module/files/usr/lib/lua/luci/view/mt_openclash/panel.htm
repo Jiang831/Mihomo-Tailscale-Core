@@ -42,7 +42,7 @@
 <div id="mt-prev"></div><div class="mt-actions">
 <div id="mt-module-help"><button type="button" id="mt-module" class="footer-btn" disabled>检查并更新模块</button><small data-en="Install a newer manager immediately without updating the core or private adapter.">有新版就直接安装通用管理模块，不更新核心或私有适配器。</small></div>
 <div id="mt-plugin-help"><button type="button" id="mt-plugin" class="footer-btn" disabled>获取官方插件</button><small data-en="Download and verify the official plugin in /tmp/mt-core/plugin.ipk without installing it.">仅下载并校验官方插件，暂存到 /tmp/mt-core/plugin.ipk，不安装。</small></div>
-<div id="mt-tip"><button type="button" id="mt-undo" class="footer-btn" style="background:#0f897d" disabled>恢复模块备份</button><small data-en="Restore the previous manager. Version 1.x re-enables automatic integration.">恢复上一版管理模块。回到 1.x 会重新启用自动接入。</small></div>
+<div id="mt-tip"><button type="button" id="mt-undo" class="footer-btn" style="background:#0f897d" disabled>恢复模块备份</button><small data-en="Restore the compatible backup shown below. From 2.0.4, the rollback target is 2.0.3.">恢复页面列出的兼容备份。从 2.0.4 升级后，回退目标为 2.0.3。</small></div>
 <div id="mt-repair-help"><button type="button" id="mt-repair" class="footer-btn" disabled>检查完整性</button><small data-en="Check the core, subscription script and adapter without fetching subscriptions or switching cores.">核对核心、订阅脚本与适配器，不更新订阅或切换核心。</small></div>
 </div><small data-en="Files are checked every 90 seconds. Official updates are never overwritten automatically.">每 90 秒检查文件，保留官方更新提示，不自动覆盖。</small></section>
 </div>
@@ -52,7 +52,7 @@
 <small id="ms-lang-note">只影响本浏览器的按钮说明，状态和确认提示保留中文。</small>
 <label>更新策略<select id="ms-mode"><option value="auto">局域网优先，失败回退 GitHub</option><option value="local">仅局域网</option><option value="github">仅 GitHub</option></select></label>
 <label>本地发布地址<input id="ms-url" type="url" placeholder="例：http://192.168.1.100/clash/MyClash/" maxlength="512"></label>
-<small data-en="Use your server address. The updates/openclash/ path is added automatically. A blank field keeps the saved address. Saving does not download or install anything.">请换成自己的服务器地址。自动补全 updates/openclash/，留空保留原地址。保存不会下载或安装。</small>
+<small data-en="Use the same MyClash root as your clients. The router2 feed is selected automatically. A blank field keeps the saved address. Saving does not download or install anything.">填写与手机、电脑相同的 MyClash 根地址，自动定位 router2 专用目录。留空保留原地址。保存后点击“检查并更新模块”，验签通过才安装。</small>
 <button type="button" class="primary" id="ms-save">保存地址与策略</button>
 <button type="button" id="ms-reset">恢复初始设置</button>
 <small data-en="Reset restores the initial address and LAN-first policy. The signing key is kept.">恢复初始地址及局域网优先策略，保留验签公钥。</small>
@@ -148,7 +148,7 @@
 
    plugin.disabled=mod.disabled=repair.disabled=false;undo.disabled=!x.previous;
    by('prev').textContent=x.previous?'模块备份 v'+x.previous.version+' · '+x.previous.stamp+' · '+(x.previous.size/1024).toFixed(1)+' KiB':'暂无模块备份，首次升级后保留上一版。';
-   by('tip').title=x.previous?'恢复上一版通用管理模块，保留核心和私有资料。':'没有可用模块备份，无法恢复。';
+   by('tip').title=x.previous?'恢复下方列出的兼容模块，保留核心和私有资料。':'没有可用模块备份，无法恢复。';
    item=x.saved;
    saved.textContent=item?'备份 · '+(item.tag==='local'?'本地构建':item.tag)+' · '+item.version+' · '+item.stamp+' · '+(item.size/1048576).toFixed(1)+' MiB':'暂无通过校验的可恢复核心';
    help.title=item?'恢复下方备份，确认后仅切换核心，保留当前配置。当前可用核心将成为唯一备份。连接会短暂中断。备份 SHA-256 '+item.sha:'没有可用备份，或备份未通过完整性校验。首次成功更新后可恢复。';
@@ -159,7 +159,7 @@
  back.onclick=async()=>{const target=item;if(!back.disabled&&target&&await ask('回退增强核心',saved.textContent+'\n连接会短暂中断，当前配置保持不变。','确认回退')&&item===target&&!back.disabled)run('restore',target.sha)};
  plugin.onclick=()=>{if(!plugin.disabled)run('plugin')};
  mod.onclick=()=>{if(!mod.disabled)run('module')};
- undo.onclick=async()=>{if(!undo.disabled&&await ask('恢复上一版管理模块',by('prev').textContent+'\n回退至 1.x 会重新修改官方页面并启用自动接入。','确认恢复')&&!undo.disabled)run('undo')};
+ undo.onclick=async()=>{if(!undo.disabled&&await ask('恢复兼容的管理模块备份',by('prev').textContent+'\n回退至 1.x 会重新修改官方页面并启用自动接入。','确认恢复')&&!undo.disabled)run('undo')};
  repair.onclick=()=>{if(!repair.disabled)run('repair')};
  by('enhanced').addEventListener?.('mt-poll',()=>run('status'));
  run('status');
@@ -241,7 +241,9 @@
   if(url){
    if(!/^https?:\/\/[\w.-]+(?::\d+)?[\/\w.-]*$/.test(url)||url.includes('..')||!el('url').validity.valid)
     throw Error('请填写 http:// 或 https:// 开头的发布目录，不含空格、参数或账号。');
-   expected=url.replace(/\/+$/,'').replace(/\/updates\/openclash$/,'')+'/updates/openclash/';
+   const [,host,path]=url.match(/^(https?:\/\/[^/]+)(.*)$/);
+   expected=host+path.replace(/\/+$/,'').replace(/\/updates\/openclash$/,'').replace(/\/updates\/clients$/,'').replace(/\/updates$/,'').replace(/\/router2$/,'')+'/router2/updates/openclash/';
+   if(expected.length>512)throw Error('补全后的更新地址过长。');
   }else if(mode==='local')throw Error('仅局域网模式需要填写本地地址。');
   await call('save',{url,mode});
   try{await info()}catch(e){throw Error('已提交，回读失败，请刷新核对。'+e.message)}

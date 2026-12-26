@@ -12,9 +12,19 @@ verify(){
  test -f "$P/$1.ipk" && test -f "$P/$1.sha" &&
  test "$(sha256sum "$P/$1.ipk"|cut -d' ' -f1)" = "$(cat "$P/$1.sha")"
 }
+rollback(){
+ verify previous || return 1
+ version=$(cat "$P/previous.version") || return 1
+ backup="$P/previous.ipk"
+ if [ "$version" = 2.0.4 ];then
+  version=2.0.3
+  backup="$P/rollback203.ipk"
+  test -f "$backup" && test ! -L "$backup" && test "$(sha256sum "$backup"|cut -d' ' -f1)" = ae5b733ea1040c1992698ebc25d16bf5c0278d5903f191f0df0cd80cbb510128 || return 1
+ fi
+}
 case "$1" in
 info)
- verify previous && cat "$P/previous.version" && stat -c %s "$P/previous.ipk" && date -r "$P/previous.ipk" '+%Y-%m-%d %H:%M:%S'
+ rollback && echo "$version" && stat -c %s "$backup" && date -r "$backup" '+%Y-%m-%d %H:%M:%S'
  exit;;
 module|undo|repair|plugin)
  exec 9>"$T/lock";flock -n 9 || exit 1
@@ -74,9 +84,9 @@ if [ "$2" = module ];then
 else
  test "$2" = undo
  if grep -q "project.rb reload" /etc/openclash/custom/openclash_custom_overwrite.sh;then exit 1;fi
- verify previous
- version=$(cat previous.version)
- cp previous.ipk "$T/next.ipk"
+ rollback
+ cp "$backup" "$T/next.ipk"
+ cmp "$backup" "$T/next.ipk"
 fi
 verify current
 test "$(cat current.version)" = "$installed"

@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as tmp:
   put(D+'version',(v+'\n').encode());put(M+'packages/current.version',(v+'\n').encode())
  put(M+'packages/current.ipk',b'old')
  put(M+'packages/current.sha',sha(b'old').encode())
- put(M+'packages/next.version',b'2.0.4')
+ put(M+'packages/next.version',b'2.0.5')
  put(M+'packages/next.ipk',b'new')
  put(M+'packages/next.sha',sha(b'new').encode())
  put(D+'installed' ,b'v1.0.10\n')
@@ -65,9 +65,15 @@ with tempfile.TemporaryDirectory() as tmp:
  assert (root/L/'update.htm').read_bytes()==b'page'
  assert (root/S).read_bytes()==b'hook' and (root/C).read_bytes()==b'enhanced'
  print('PASS migration, missing files, integrity, drift, interruption and retry')
- for v in ['2.0.2','2.0.3','2.0.4']:
+ pre=pre.replace('ae5b733ea1040c1992698ebc25d16bf5c0278d5903f191f0df0cd80cbb510128',sha(b'fallback'))
+ for v in ['2.0.2','2.0.3','2.0.4','2.0.5']:
   for p in [D+'version',M+'packages/current.version']:put(p,(v+'\n').encode())
+  if v=='2.0.4':
+   put(M+'packages/previous.ipk',b'bad')
+   run(pre,False)
+   put(M+'packages/previous.ipk',b'fallback')
   run(pre);run(post)
+  if v=='2.0.4': assert (root/M/'packages/rollback203.ipk').read_bytes()==b'fallback'
  put(M+'pair/pending/state',b'busy');run(pre,False)
  shutil.rmtree(root/M/'pair/pending')
  put(C,b'official');run(pre,False)
